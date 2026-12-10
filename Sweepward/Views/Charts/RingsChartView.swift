@@ -11,22 +11,51 @@ struct RingsChartView: View {
     @Environment(\.colorSchemeContrast) private var contrast
 
     @State private var layout: RingsChartLayout.Layout?
+    @State private var transition: RingsChartMotion.TransitionKind = .none
+    @State private var transitionStartDate: Date?
+    @State private var isTransitioning = false
+    @State private var transitionTask: Task<Void, Never>?
+
     @State private var hoveredPath: String?
     @State private var hoverLocation: CGPoint = .zero
+    @State private var hoverStartDate: Date?
+    @State private var isHoverAnimating = false
+    @State private var hoverTask: Task<Void, Never>?
+
     @State private var layoutSide: CGFloat = 0
     @State private var resizeTask: Task<Void, Never>?
+
+    private struct LayoutInputs: Equatable {
+        let root: ChartItem
+        let freeBytes: Int64?
+    }
 
     var body: some View {
         GeometryReader { geometry in
             let side = min(geometry.size.width, geometry.size.height).rounded(.down)
             let renderSide = layoutSide > 0 ? layoutSide : side
             let scale = renderSide > 0 ? side / renderSide : 1
-            ZStack {
-                if let layout {
-                    StaticChartLayer(layout: layout, highContrast: contrast == .increased)
-                        .equatable()
-                    Canvas { context, size in
-                        drawHoverOverlay(layout: layout, in: &context, bounds: size)
+            TimelineView(.animation(paused: !isTransitioning && !isHoverAnimating)) { timeline in
+                let now = timeline.date
+                let progress = currentTransitionProgress(at: now)
+                let liftProgress = currentHoverLiftProgress(at: now)
+                ZStack {
+                    if let layout {
+                        ChartCanvasLayer(
+                            layout: layout,
+                            transition: transition,
+                            progress: progress,
+                            highContrast: contrast == .increased
+                        )
+                        .allowsHitTesting(false)
+                        HoverCanvasLayer(
+                            layout: layout,
+                            hoveredPath: hoveredPath,
+                            hoverLocation: hoverLocation,
+                            liftProgress: liftProgress,
+                            highContrast: contrast == .increased
+                        )
+                        .allowsHitTesting(false)
                     }
                 }
             }
@@ -35,17 +64,26 @@ struct RingsChartView: View {
             .frame(width: side, height: side)
             .contentShape(Rectangle())
             .onContinuousHover { phase in
+                guard !isTransitioning else {
+                    if hoveredPath != nil { clearHover() }
+                    return
+                }
                 switch phase {
                 case .active(let location):
                     let point = CGPoint(x: location.x / scale, y: location.y / scale)
                     hoverLocation = point
-                    hoveredPath = layout?.segment(at: point)?.path
+                    let nextHovered = layout?.segment(at: point)?.path
+                    if nextHovered != hoveredPath {
+                        hoveredPath = nextHovered
+                        startHoverLift(active: nextHovered != nil)
+                    }
                 case .ended:
-                    hoveredPath = nil
+                    clearHover()
                 }
             }
             .simultaneousGesture(
                 SpatialTapGesture().onEnded { value in
+                    guard !isTransitioning else { return }
                     let point = CGPoint(x: value.location.x / scale, y: value.location.y / scale)
                     guard let segment = layout?.segment(at: point) else { return }
                     if segment.depth == 0 {
@@ -56,6 +94,7 @@ struct RingsChartView: View {
                 }
             )
             .fileDrag { location in
+                guard !isTransitioning else { return [] }
                 let point = CGPoint(x: location.x / scale, y: location.y / scale)
                 return draggableSegment(at: point).map { [collectedFile(for: $0)] } ?? []
             } onBegin: { files in
@@ -64,7 +103,7 @@ struct RingsChartView: View {
                 collector.flagDraggedProtected(nil)
             }
             .contextMenu {
-                if let segment = draggableSegment {
+                if !isTransitioning, let segment = draggableSegment {
                     FileActionsMenu(file: collectedFile(for: segment), collector: collector)
                 }
             }
@@ -72,30 +111,119 @@ struct RingsChartView: View {
             .accessibilityChildren {
                 accessibilitySegmentList
             }
-            .onChange(of: root, initial: true) {
-                relayout(side: side)
-            }
-            .onChange(of: freeBytes) {
-                relayout(side: renderSide)
+            .onChange(of: LayoutInputs(root: root, freeBytes: freeBytes), initial: true) {
+                relayout(side: side, animate: true)
             }
             .onChange(of: side) { _, newSide in
+                if layout == nil, newSide > 0 {
+                    relayout(side: newSide, animate: true)
+                    return
+                }
                 resizeTask?.cancel()
                 resizeTask = Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(120))
                     guard !Task.isCancelled else { return }
-                    relayout(side: newSide)
+                    relayout(side: newSide, animate: false)
                 }
+            }
+            .onDisappear {
+                resizeTask?.cancel()
+                transitionTask?.cancel()
+                hoverTask?.cancel()
+                isTransitioning = false
+                isHoverAnimating = false
+                transitionStartDate = nil
+                hoverStartDate = nil
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
         }
     }
 
-    private func relayout(side: CGFloat) {
+    private func currentTransitionProgress(at date: Date) -> Double {
+        guard isTransitioning, let start = transitionStartDate, transition != .none else {
+            return 1.0
+        }
+        return RingsChartMotion.progress(
+            elapsed: date.timeIntervalSince(start),
+            duration: transition.duration
+        )
+    }
+
+    private func currentHoverLiftProgress(at date: Date) -> Double {
+        guard hoveredPath != nil else { return 0.0 }
+        if A11y.reduceMotion || !isHoverAnimating {
+            return 1.0
+        }
+        guard let start = hoverStartDate else { return 1.0 }
+        return RingsChartMotion.progress(
+            elapsed: date.timeIntervalSince(start),
+            duration: RingsChartMotion.hoverLiftDuration
+        )
+    }
+
+    private func clearHover() {
+        hoverTask?.cancel()
+        hoveredPath = nil
+        hoverStartDate = nil
+        isHoverAnimating = false
+    }
+
+    private func startHoverLift(active: Bool) {
+        hoverTask?.cancel()
+        guard active else {
+            hoverStartDate = nil
+            isHoverAnimating = false
+            return
+        }
+        if A11y.reduceMotion {
+            hoverStartDate = nil
+            isHoverAnimating = false
+            return
+        }
+        hoverStartDate = Date()
+        isHoverAnimating = true
+        let duration = RingsChartMotion.hoverLiftDuration
+        hoverTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(duration + 0.03))
+            guard !Task.isCancelled else { return }
+            isHoverAnimating = false
+            hoverStartDate = nil
+        }
+    }
+
+    private func relayout(side: CGFloat, animate: Bool) {
         guard side > 0 else { return }
+        let previousLayout = layout
         layoutSide = side
-        layout = RingsChartLayout.layout(
+        let nextLayout = RingsChartLayout.layout(
             root: root, in: CGSize(width: side, height: side), freeBytes: freeBytes
         )
+        layout = nextLayout
+
+        guard animate, !A11y.reduceMotion else {
+            transitionTask?.cancel()
+            isTransitioning = false
+            transition = .none
+            transitionStartDate = nil
+            return
+        }
+
+        let kind = RingsChartMotion.classifyTransition(from: previousLayout, to: nextLayout)
+        guard kind != .none else { return }
+
+        transitionTask?.cancel()
+        clearHover()
+        transition = kind
+        transitionStartDate = Date()
+        isTransitioning = true
+        let duration = kind.duration
+        transitionTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(duration + 0.03))
+            guard !Task.isCancelled else { return }
+            isTransitioning = false
+            transition = .none
+            transitionStartDate = nil
+        }
     }
 
     private var chartAccessibilityLabel: String {
@@ -154,41 +282,107 @@ struct RingsChartView: View {
         }
         return nil
     }
-
-    private func drawHoverOverlay(
-        layout: RingsChartLayout.Layout,
-        in context: inout GraphicsContext,
-        bounds: CGSize
-    ) {
-        guard let hoveredPath,
-              let segment = layout.segments.first(where: { $0.path == hoveredPath }) else {
-            return
-        }
-        ChartDrawing.draw(
-            segment, layout: layout, highlighted: true,
-            highContrast: contrast == .increased, in: &context
-        )
-        ChartTipRenderer.draw(
-            name: segment.name, size: segment.size,
-            fractionOfRoot: segment.fractionOfRoot,
-            near: hoverLocation, highContrast: contrast == .increased,
-            in: &context, bounds: bounds
-        )
-    }
 }
 
-private struct StaticChartLayer: View, Equatable {
+private struct ChartCanvasLayer: View {
     let layout: RingsChartLayout.Layout
+    let transition: RingsChartMotion.TransitionKind
+    let progress: Double
     let highContrast: Bool
 
     var body: some View {
         Canvas { context, _ in
-            for segment in layout.segments {
-                ChartDrawing.draw(
-                    segment, layout: layout, highlighted: false,
-                    highContrast: highContrast, in: &context
-                )
+            if progress >= 0.9999 || transition == .none {
+                for segment in layout.segments {
+                    ChartDrawing.draw(
+                        segment, layout: layout, highlighted: false,
+                        highContrast: highContrast, in: &context
+                    )
+                }
+                return
             }
+
+            switch transition {
+            case .none:
+                for segment in layout.segments {
+                    ChartDrawing.draw(
+                        segment, layout: layout, highlighted: false,
+                        highContrast: highContrast, in: &context
+                    )
+                }
+
+            case .centerBloom:
+                for segment in layout.segments {
+                    let frame = RingsChartMotion.bloomFromCenter(segment, progress: progress)
+                    drawAnimated(frame, layout: layout, in: &context)
+                }
+
+            case .drillIn(let previous, let anchor):
+                for segment in previous.segments {
+                    if let frame = RingsChartMotion.drillInOutgoing(segment, anchorPath: anchor.path, progress: progress) {
+                        drawAnimated(frame, layout: previous, in: &context)
+                    }
+                }
+                for segment in layout.segments {
+                    let frame = RingsChartMotion.drillInIncoming(segment, from: anchor, progress: progress)
+                    drawAnimated(frame, layout: layout, in: &context)
+                }
+
+            case .drillOut(let previous, let targetAnchor):
+                for segment in layout.segments {
+                    let frame = RingsChartMotion.drillOutIncoming(segment, progress: progress)
+                    drawAnimated(frame, layout: layout, in: &context)
+                }
+                for segment in previous.segments {
+                    if let frame = RingsChartMotion.drillOutOutgoing(segment, into: targetAnchor, progress: progress) {
+                        drawAnimated(frame, layout: previous, in: &context)
+                    }
+                }
+            }
+        }
+    }
+
+    private func drawAnimated(
+        _ frame: RingsChartMotion.AnimatedSegment,
+        layout: RingsChartLayout.Layout,
+        in context: inout GraphicsContext
+    ) {
+        guard frame.opacity > 0.005 else { return }
+        var layer = context
+        layer.opacity = frame.opacity
+        ChartDrawing.draw(
+            frame.segment, layout: layout, highlighted: false,
+            highContrast: highContrast, labelOpacity: frame.labelOpacity,
+            in: &layer
+        )
+    }
+}
+
+private struct HoverCanvasLayer: View {
+    let layout: RingsChartLayout.Layout
+    let hoveredPath: String?
+    let hoverLocation: CGPoint
+    let liftProgress: Double
+    let highContrast: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            guard let hoveredPath,
+                  let segment = layout.segments.first(where: { $0.path == hoveredPath }) else {
+                return
+            }
+            let lifted = RingsChartMotion.hoveredGeometry(segment, liftProgress: liftProgress)
+            ChartDrawing.draw(
+                lifted, layout: layout, highlighted: true,
+                highContrast: highContrast, rimGlow: liftProgress * 0.45,
+                in: &context
+            )
+            ChartTipRenderer.draw(
+                name: segment.name, size: segment.size,
+                fractionOfRoot: segment.fractionOfRoot,
+                near: hoverLocation, highContrast: highContrast,
+                in: &context, bounds: size
+            )
         }
     }
 }
@@ -199,6 +393,8 @@ private enum ChartDrawing {
         layout: RingsChartLayout.Layout,
         highlighted: Bool,
         highContrast: Bool,
+        labelOpacity: Double = 1.0,
+        rimGlow: Double = 0.0,
         in context: inout GraphicsContext
     ) {
         let border = GraphicsContext.Shading.color(.black.opacity(highContrast ? 0.7 : 0.35))
@@ -216,6 +412,7 @@ private enum ChartDrawing {
             : rgb.color
 
         if segment.depth == 0 {
+            guard segment.outerRadius > 0.5 else { return }
             let disk = Path(ellipseIn: CGRect(
                 x: layout.center.x - segment.outerRadius,
                 y: layout.center.y - segment.outerRadius,
@@ -224,15 +421,30 @@ private enum ChartDrawing {
             ))
             context.fill(disk, with: .color(fill))
             context.stroke(disk, with: border, lineWidth: borderWidth)
-            drawCenterLabel(for: segment, layout: layout, in: &context)
+            if rimGlow > 0.01 {
+                context.stroke(disk, with: .color(.white.opacity(rimGlow)), lineWidth: 1.5)
+            }
+            if labelOpacity > 0.01 {
+                var labelContext = context
+                labelContext.opacity *= labelOpacity
+                drawCenterLabel(for: segment, layout: layout, in: &labelContext)
+            }
             return
         }
 
+        guard segment.outerRadius > segment.innerRadius + 0.25, segment.sweep > 0.0005 else { return }
         let sector = sectorPath(for: segment, center: layout.center)
         context.fill(sector, with: .color(fill))
         context.stroke(sector, with: border, lineWidth: borderWidth)
-        let labelColor: Color = rgb.prefersDarkLabel ? .black : .white
-        drawSectorLabel(for: segment, layout: layout, color: labelColor, in: &context)
+        if rimGlow > 0.01 {
+            context.stroke(sector, with: .color(.white.opacity(rimGlow)), lineWidth: 1.5)
+        }
+        if labelOpacity > 0.01 {
+            let labelColor: Color = rgb.prefersDarkLabel ? .black : .white
+            var labelContext = context
+            labelContext.opacity *= labelOpacity
+            drawSectorLabel(for: segment, layout: layout, color: labelColor, in: &labelContext)
+        }
 
         if segment.hasHiddenChildren {
             var edge = Path()
