@@ -10,9 +10,9 @@
 #
 # Exit status: the command's own; 75 when there is no GUI session (user is logged out) or launchd refuses the job;
 # 124 when the job does not finish in time (a keychain dialog waiting on the Mac is the usual reason).
-# Environment: every SWEEPWARD_* variable and PATH is passed to the job. SWEEPWARD_GUI_TIMEOUT sets the default timeout [1800].
+# Environment: every DISKDIAL_* variable and PATH is passed to the job. DISKDIAL_GUI_TIMEOUT sets the default timeout [1800].
 set -euo pipefail
-TIMEOUT="${SWEEPWARD_GUI_TIMEOUT:-1800}"
+TIMEOUT="${DISKDIAL_GUI_TIMEOUT:-1800}"
 if [[ "${1:-}" == "-t" ]]; then TIMEOUT="${2:?-t needs seconds}"; shift 2; fi
 [[ $# -ge 1 ]] || { echo "usage: gui_run.sh [-t SECONDS] COMMAND [ARGS...]" >&2; exit 2; }
 [[ "$(uname -s)" == Darwin ]] || { echo "gui_run: this needs macOS" >&2; exit 2; }
@@ -25,8 +25,8 @@ if ! launchctl print "$DOMAIN" >/dev/null 2>&1; then
 fi
 
 umask 077
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/sweepward-gui.XXXXXX")"
-LABEL="org.sweepward.gui.$$.$RANDOM"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/diskdial-gui.XXXXXX")"
+LABEL="org.diskdial.gui.$$.$RANDOM"
 BOOTED=0
 cleanup() {
     if [[ "$BOOTED" == 1 ]]; then launchctl bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true; fi
@@ -38,7 +38,7 @@ trap cleanup EXIT
     echo '#!/bin/bash'
     printf 'cd %q\n' "$PWD"
     printf 'export PATH=%q\n' "$PATH"
-    for name in $(compgen -v SWEEPWARD_ || true); do printf 'export %s=%q\n' "$name" "${!name}"; done
+    for name in $(compgen -v DISKDIAL_ || true); do printf 'export %s=%q\n' "$name" "${!name}"; done
     printf '( %s ) > %q 2>&1\n' "$(printf '%q ' "$@")" "$WORK/log"
     echo 'rc=$?'
     printf 'echo $rc > %q && mv %q %q\n' "$WORK/done.tmp" "$WORK/done.tmp" "$WORK/done"

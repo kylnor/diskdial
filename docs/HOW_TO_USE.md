@@ -1,25 +1,33 @@
-# How to use Sweepward
+# How to use DiskDial
 
 ## 1. Scan a drive or folder
 
-Open Sweepward and pick a location from the start screen or the left sidebar:
+Open DiskDial and pick a location from the start screen or the left sidebar:
 
-- **Scan your startup disk** for the full picture. If macOS restricts protected directories, Sweepward prompts for Full Disk Access so you can open System Settings and relaunch cleanly.
+- **Scan your startup disk** for the full picture. If macOS restricts protected directories, DiskDial prompts for Full Disk Access so you can open System Settings and relaunch cleanly.
 - **Scan Home** or **Scan a Folder** to inspect a single project, Downloads, or an external drive.
 - **Connect over SSH** to inspect a Linux or macOS server directly, without mounting SMB or installing any remote daemon.
 
 Scan totals use allocated bytes on disk and deduplicate hard links. APFS snapshots, shared clone blocks, and open deleted files can still cause free space after deletion to differ from reported item sizes.
 
-## 2. Read the sunburst and file list
+## 2. Read and scrub the DiskDial
 
-The left pane lists files and folders largest first. The right pane draws a proportional sunburst chart of the current location.
+The left pane lists files and folders largest first. The right pane renders a machined sunburst dial with 72 rotating degree ticks, a fixed 12 o'clock index pointer, and a tabular monospace hub readout.
 
-- Single-click a folder to preview its contents inside the sunburst without leaving your current folder.
-- Double-click a folder (or click a ring segment) to drill into it.
-- Click the center of the sunburst (or press `Cmd+[` / `Cmd+Up`) to move up one level.
+- Two-finger scroll vertically or twist on your trackpad over the dial to scrub it smoothly. Major wedges trigger a subtle haptic tick as they cross 12 o'clock.
+- Single-click a folder in the list to preview its contents on the dial, or click any folder wedge directly to expand it with mass-weighted inertia (`~240ms` for light MB folders up to `~550ms` for multi-GB wedges).
+- Click the center hub (or press `Cmd+[` / `Cmd+Up`) to fold smoothly back up one level.
 - Press `Space` to Quick Look any local file.
 
-## 3. Ask "What is this?"
+## 3. Review "Safe to clear"
+
+After a local scan finishes, a compact **Safe to clear** bar appears at the bottom of the list when reclaimable caches or installers are detected.
+
+- Expand it to see items grouped into **Regenerates automatically** (app caches, Xcode `DerivedData`, `node_modules`, `.next`, `.build`, Rust `target`, project `build` folders, Homebrew/npm/pip/Cargo caches) and **Review first** (Xcode `Archives`, simulators, Docker disk image, `.dmg`/`.pkg` installers in `Downloads`).
+- Click any item to rotate its wedge straight to 12 o'clock on the dial.
+- Use the Finder icon to inspect it, or click the Trash icon to move it to Trash via macOS (`NSWorkspace.shared.recycle`). DiskDial never silently `rm -rf`s anything and keeps system-protected paths out of the list.
+
+## 4. Ask "What is this?"
 
 Every local and remote row has a `?` button. Click it to open a read-only explanation popover:
 
@@ -28,18 +36,18 @@ Every local and remote row has a `?` button. Click it to open a read-only explan
 
 Opening-record coverage is always shown explicitly. A missing opening record never means a file is unused. The explainer never selects items, adds them to the Collector, or deletes anything.
 
-## 4. Collect and clean up
+## 5. Collect and clean up
 
-Sweepward never deletes automatically.
+DiskDial never deletes automatically.
 
 - **Local files:** Drag items into the Collector bar at the bottom right (or select them and press the collect shortcut), review the list, and move them to Trash.
-- **Remote SSH files:** Select items, open cleanup review, inspect the exact paths, and type the SSH hostname to confirm. Remote deletion is permanent (there is no remote Trash). Sweepward validates the scanned identity of every selected descendant before deleting anything; changed files, remounted roots, or scan coverage gaps block cleanup.
+- **Remote SSH files:** Select items, open cleanup review, inspect the exact paths, and type the SSH hostname to confirm. Remote deletion is permanent (there is no remote Trash). DiskDial validates the scanned identity of every selected descendant before deleting anything; changed files, remounted roots, or scan coverage gaps block cleanup.
 
-## 5. Connect over SSH
+## 6. Connect over SSH
 
-1. Connect to the server once in Terminal so OpenSSH verifies and records its host key. Sweepward runs with `StrictHostKeyChecking=yes` and `BatchMode=yes` and never accepts unknown host keys automatically.
-2. In Sweepward, click **Connect over SSH**, enter your SSH config alias or `user@hostname`, and pick a starting folder such as `~` or `/home/user`.
-3. The server needs Python 3. Sweepward streams a temporary worker over stdin that returns metadata only and exits when the scan ends.
+1. Connect to the server once in Terminal so OpenSSH verifies and records its host key. DiskDial runs with `StrictHostKeyChecking=yes` and `BatchMode=yes` and never accepts unknown host keys automatically.
+2. In DiskDial, click **Connect over SSH**, enter your SSH config alias or `user@hostname`, and pick a starting folder such as `~` or `/home/user`.
+3. The server needs Python 3. DiskDial streams a temporary worker over stdin that returns metadata only and exits when the scan ends.
 
 ## Keyboard shortcuts
 

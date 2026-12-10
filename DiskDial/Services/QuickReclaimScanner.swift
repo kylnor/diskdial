@@ -1,0 +1,255 @@
+import Foundation
+
+enum ReclaimTier: String, Sendable, CaseIterable {
+    case regeneratesAutomatically
+    case reviewFirst
+
+    var title: String {
+        switch self {
+        case .regeneratesAutomatically: String(localized: "Regenerates automatically")
+        case .reviewFirst: String(localized: "Review first")
+        }
+    }
+}
+
+struct QuickReclaimItem: Identifiable, Hashable, Sendable {
+    var id: String { path }
+    let name: String
+    let path: String
+    let size: Int64
+    let isDirectory: Bool
+    let tier: ReclaimTier
+    let category: String
+    let deletionNote: String
+}
+
+struct QuickReclaimReport: Equatable, Sendable {
+    let items: [QuickReclaimItem]
+
+    static let empty = QuickReclaimReport(items: [])
+
+    var totalBytes: Int64 {
+        items.reduce(0) { $0 + $1.size }
+    }
+
+    var regeneratesItems: [QuickReclaimItem] {
+        items.filter { $0.tier == .regeneratesAutomatically }
+    }
+
+    var reviewItems: [QuickReclaimItem] {
+        items.filter { $0.tier == .reviewFirst }
+    }
+
+    var regeneratesBytes: Int64 {
+        regeneratesItems.reduce(0) { $0 + $1.size }
+    }
+
+    var reviewBytes: Int64 {
+        reviewItems.reduce(0) { $0 + $1.size }
+    }
+}
+
+/// Pure, metadata-only quick-reclaim detector operating strictly on an in-memory FileTree.
+/// Never reads file contents, never touches the filesystem, and never deletes anything.
+enum QuickReclaimScanner {
+    static let defaultMinimumBytes: Int64 = 1_048_576 // 1 MB
+    static let maxItems = 40
+
+    private static let excludedFromQuickReclaimSuffixes: [String] = [
+        "/library/mail",
+        "/library/containers/com.apple.mail",
+        "/library/application support/mobilesync/backup",
+    ]
+
+    private static let buildProjectManifests: Set<String> = [
+        "package.swift", "cmakelists.txt", "build.gradle", "build.gradle.kts",
+        "makefile", "pyproject.toml", "setup.py", "meson.build",
+    ]
+
+    static func scan(
+        tree: FileTree,
+        home: String = UserHome.path,
+        minItemBytes: Int64 = defaultMinimumBytes
+    ) -> QuickReclaimReport {
+        let normalizedHome = normalize(home)
+        let cachesRoot = normalizedHome + "/library/caches"
+        let gradleHomeRoot = normalizedHome + "/.gradle"
+        let downloadsRoot = normalizedHome + "/downloads"
+        let baseContext = PathContext(platform: .macOS, home: home, isRemote: false, caseSensitive: false)
+
+        var found: [QuickReclaimItem] = []
+        var stack: [FileTree.NodeID] = tree.children(of: FileTree.rootID)
+
+        while let nodeID = stack.popLast() {
+            let kind = tree.observedKind(of: nodeID)
+            guard kind == .directory || kind == .regularFile else { continue }
+            let size = tree.size(of: nodeID)
+            guard size >= minItemBytes else { continue }
+
+            let fullPath = tree.path(of: nodeID)
+            guard !ProtectedPaths.isProtected(fullPath) else {
+                // Protected container (e.g. /Users or ~/Library): descend to check safe sub-locations inside.
+                if kind == .directory {
+                    stack.append(contentsOf: tree.children(of: nodeID))
+                }
+                continue
+            }
+
+            let lowerPath = normalize(fullPath)
+            if excludedFromQuickReclaimSuffixes.contains(where: { lowerPath == normalizedHome + $0 || lowerPath.hasPrefix(normalizedHome + $0 + "/") }) {
+                continue
+            }
+
+            // Descend into ~/Library/Caches and ~/.gradle so individual caches appear selectively
+            // without ever offering ~/.gradle user configuration (gradle.properties, init.d).
+            if (lowerPath == cachesRoot || lowerPath == gradleHomeRoot) && kind == .directory {
+                stack.append(contentsOf: tree.children(of: nodeID))
+                continue
+            }
+            if lowerPath.hasPrefix(gradleHomeRoot + "/") && lowerPath != gradleHomeRoot + "/caches" {
+                continue
+            }
+
+            let name = tree.name(of: nodeID)
+
+            // 1. Check .dmg / .pkg installers directly inside ~/Downloads.
+            if kind == .regularFile,
+               isDirectChild(lowerPath, of: downloadsRoot),
+               isInstallerFile(name) {
+                found.append(QuickReclaimItem(
+                    name: name,
+                    path: fullPath,
+                    size: size,
+                    isDirectory: false,
+                    tier: .reviewFirst,
+                    category: String(localized: "Downloaded installer"),
+                    deletionNote: String(localized: "Installer disk image or package in Downloads. Once the app is installed, this installer can usually be trashed.")
+                ))
+                continue
+            }
+
+            // 2. Check deterministic KnownPathMatcher rules (with observed sibling project markers).
+            var context = baseContext
+            if kind == .directory {
+                let siblingNames = siblingFileNames(of: nodeID, in: tree)
+                if siblingNames.contains("cargo.toml") {
+                    context.projectMarkers.insert("Cargo.toml")
+                }
+
+                // Recognize `build` directory when a sibling build manifest exists.
+                if name.lowercased() == "build" && hasBuildProjectManifest(in: siblingNames) {
+                    found.append(QuickReclaimItem(
+                        name: name,
+                        path: fullPath,
+                        size: size,
+                        isDirectory: true,
+                        tier: .regeneratesAutomatically,
+                        category: String(localized: "Build output"),
+                        deletionNote: String(localized: "Generated build output inside a project. Your build tool recreates this on the next compile.")
+                    ))
+                    continue
+                }
+            }
+
+            if let match = KnownPathMatcher.match(path: fullPath, context: context) {
+                if let tier = tier(for: match, lowerPath: lowerPath, normalizedHome: normalizedHome) {
+                    found.append(QuickReclaimItem(
+                        name: name,
+                        path: fullPath,
+                        size: size,
+                        isDirectory: kind == .directory,
+                        tier: tier,
+                        category: match.name,
+                        deletionNote: match.deletionNote
+                    ))
+                    // Stop descending into matched root to prevent double-counting nested items.
+                    continue
+                }
+            }
+
+            if kind == .directory {
+                stack.append(contentsOf: tree.children(of: nodeID))
+            }
+        }
+
+        // Sort largest first within each tier (regenerates first, then review first), capped cleanly.
+        let sorted = found.sorted { lhs, rhs in
+            if lhs.tier != rhs.tier {
+                return lhs.tier == .regeneratesAutomatically
+            }
+            if lhs.size != rhs.size {
+                return lhs.size > rhs.size
+            }
+            return lhs.path < rhs.path
+        }
+
+        return QuickReclaimReport(items: Array(sorted.prefix(maxItems)))
+    }
+
+    private static func tier(
+        for entry: KnownPathEntry,
+        lowerPath: String,
+        normalizedHome: String
+    ) -> ReclaimTier? {
+        switch entry.impact {
+        case .usuallyRecreated:
+            return .regeneratesAutomatically
+        case .mayContainUserData:
+            // Only surface reviewable developer/cache/trash items (not Mail or iOS backups).
+            let reviewablePrefixes = [
+                normalizedHome + "/library/developer/xcode/archives",
+                normalizedHome + "/library/developer/coresimulator",
+                normalizedHome + "/library/containers/com.docker.docker",
+                normalizedHome + "/.trash",
+            ]
+            if reviewablePrefixes.contains(where: { lowerPath == $0 || lowerPath.hasPrefix($0 + "/") }) {
+                return .reviewFirst
+            }
+            return nil
+        case .systemManaged:
+            if lowerPath == "/library/developer/coresimulator" {
+                return .reviewFirst
+            }
+            return nil
+        case .unknown:
+            return nil
+        }
+    }
+
+    private static func siblingFileNames(of nodeID: FileTree.NodeID, in tree: FileTree) -> Set<String> {
+        let parent = tree.parent(of: nodeID)
+        guard parent != FileTree.noNode else { return [] }
+        var names = Set<String>()
+        for sibling in tree.children(of: parent) where sibling != nodeID {
+            names.insert(tree.name(of: sibling).lowercased())
+        }
+        return names
+    }
+
+    private static func hasBuildProjectManifest(in siblingNames: Set<String>) -> Bool {
+        if !siblingNames.isDisjoint(with: buildProjectManifests) {
+            return true
+        }
+        return siblingNames.contains { $0.hasSuffix(".xcodeproj") || $0.hasSuffix(".xcworkspace") }
+    }
+
+    private static func isDirectChild(_ lowerPath: String, of lowerParent: String) -> Bool {
+        let prefix = lowerParent + "/"
+        guard lowerPath.hasPrefix(prefix) else { return false }
+        let remainder = lowerPath.dropFirst(prefix.count)
+        return !remainder.isEmpty && !remainder.contains("/")
+    }
+
+    private static func isInstallerFile(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower.hasSuffix(".dmg") || lower.hasSuffix(".pkg")
+    }
+
+    private static func normalize(_ path: String) -> String {
+        var result = path.lowercased()
+        while result.count > 1 && result.hasSuffix("/") {
+            result.removeLast()
+        }
+        return result
+    }
+}

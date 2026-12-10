@@ -2,7 +2,7 @@
 """Source checks supplement typed metadata-only and interaction regression tests."""
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
-source = root / 'Sweepward'
+source = root / 'DiskDial'
 new = [source / path for path in (
     'Models/KnownPaths.swift', 'Models/ItemMetadata.swift', 'Services/ItemExplainer.swift',
     'Services/ModelExplainer.swift', 'Services/ItemFactsProvider.swift',

@@ -1,6 +1,6 @@
 # Privacy and on-device AI boundaries
 
-Sweepward is local-first software. No account, no analytics, no crash reporter, no cloud LLM, and no background network calls.
+DiskDial is local-first software. No account, no analytics, no crash reporter, no cloud LLM, and no background network calls.
 
 ## What stays on your Mac
 
@@ -21,6 +21,6 @@ On macOS 15 to 25, or when Apple Intelligence is turned off, Tier 1 rules and me
 
 `scripts/check-explainer-boundaries.py` verifies on every check that:
 
-- Only `Sweepward/Services/ModelExplainer.swift` imports `FoundationModels`.
+- Only `DiskDial/Services/ModelExplainer.swift` imports `FoundationModels`.
 - None of the explainer models, services, or views reference `collector.add`, `removeItem`, `trashItem`, `onSelect`, `URLSession`, `Data(contentsOf:)`, `String(contentsOf:)`, or `FileHandle`.
 - `KnownPaths.swift` never touches `FileManager`.

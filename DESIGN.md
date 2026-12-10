@@ -1,4 +1,4 @@
-# Sweepward
+# DiskDial
 
 A focused native Mac utility: see what occupies storage, choose what stays, reclaim space deliberately. Local and SSH locations share the sunburst and largest-first list. No performance booster, AI cleaner, background scheduler, or automatic deletion.
 
@@ -6,7 +6,7 @@ A focused native Mac utility: see what occupies storage, choose what stays, recl
 
 Keep the upstream native split view and spatial chart. Use system typography with tabular numbers for byte counts. Adaptive native window and control surfaces; accent teal #157F8A, chart cyan #299EBC, blue #487DD1, plum #9A6AAD, orange #D68B38, green #5BA586 and rose #CC6B82. The sunburst carries the color, the shell stays quiet. Left-aligned labels, explicit sizes, full paths available, standard focus and keyboard behavior.
 
-SSH scans display a server badge, host, and root path alongside live progress, coverage warnings, and a cancel button. Remote paths stay strictly out of Finder, Quick Look, and local cleanup. When you clean up remote items, Sweepward lists the host and exact paths and asks you to type the hostname. Local cleanup moves items to Trash by default. Remote deletion is always permanent and states that plainly.
+SSH scans display a server badge, host, and root path alongside live progress, coverage warnings, and a cancel button. Remote paths stay strictly out of Finder, Quick Look, and local cleanup. When you clean up remote items, DiskDial lists the host and exact paths and asks you to type the hostname. Local cleanup moves items to Trash by default. Remote deletion is always permanent and states that plainly.
 
 Scan errors and exclusions are coverage gaps, never evidence that a directory is empty. Cancelled/disconnected scans remain visibly incomplete and cannot authorize remote cleanup.
 

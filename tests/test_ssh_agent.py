@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-AGENT = Path(__file__).resolve().parents[1] / 'Sweepward/Resources/SSHAgent.py'
+AGENT = Path(__file__).resolve().parents[1] / 'DiskDial/Resources/SSHAgent.py'
 spec = importlib.util.spec_from_file_location('agent', AGENT)
 agent = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(agent)
@@ -18,7 +18,7 @@ spec.loader.exec_module(agent)
 
 class SSHAgentTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix='sweepward-fixture-')
+        self.temp = tempfile.TemporaryDirectory(prefix='diskdial-fixture-')
         self.root = Path(os.path.realpath(self.temp.name))
         (self.root / 'keep.txt').write_text('keep this')
         (self.root / 'old').mkdir()

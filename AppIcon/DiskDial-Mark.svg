@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" fill="none">
+  <defs>
+    <linearGradient id="ddCyan" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3CC4DD"/>
+      <stop offset="100%" stop-color="#1E8BA8"/>
+    </linearGradient>
+    <linearGradient id="ddBlue" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#6497EB"/>
+      <stop offset="100%" stop-color="#3E6EC0"/>
+    </linearGradient>
+    <linearGradient id="ddAmber" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F2B254"/>
+      <stop offset="100%" stop-color="#CE7D2A"/>
+    </linearGradient>
+    <linearGradient id="ddGreen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#76C9A4"/>
+      <stop offset="100%" stop-color="#4A9475"/>
+    </linearGradient>
+    <linearGradient id="ddRose" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#E4849B"/>
+      <stop offset="100%" stop-color="#BC5B72"/>
+    </linearGradient>
+  </defs>
+  <!-- Outer precision bezel ring -->
+  <circle cx="512" cy="512" r="446" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="10"/>
+  <!-- Cardinal bezel ticks (12, 3, 6, 9) -->
+  <line x1="512" y1="40" x2="512" y2="96" stroke="#E5482E" stroke-width="26" stroke-linecap="round"/>
+  <line x1="984" y1="512" x2="938" y2="512" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="14" stroke-linecap="round"/>
+  <line x1="512" y1="984" x2="512" y2="938" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="14" stroke-linecap="round"/>
+  <line x1="40" y1="512" x2="86" y2="512" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="14" stroke-linecap="round"/>
+  <!-- Chromatic sunburst dial arcs -->
+  <g stroke-linecap="butt" stroke-width="156">
+    <path d="M512 196 A316 316 0 0 1 823.2 457.1" stroke="url(#ddCyan)"/>
+    <path d="M826.5 486.0 A316 316 0 0 1 640.5 800.6" stroke="url(#ddBlue)"/>
+    <path d="M614.2 811.3 A316 316 0 0 1 258.4 700.4" stroke="url(#ddAmber)"/>
+    <path d="M242.6 677.2 A316 316 0 0 1 247.3 339.6" stroke="url(#ddGreen)"/>
+    <path d="M263.8 316.9 A316 316 0 0 1 484.0 197.2" stroke="url(#ddRose)"/>
+  </g>
+  <!-- Inner machined dial hub -->
+  <circle cx="512" cy="512" r="168" fill="#1C1E23" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="10"/>
+  <circle cx="512" cy="512" r="64" fill="#F4F4F2" fill-opacity="0.92"/>
+  <circle cx="512" cy="512" r="24" fill="#1C1E23"/>
+</svg>
