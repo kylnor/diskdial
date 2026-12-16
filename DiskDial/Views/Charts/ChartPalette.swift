@@ -58,11 +58,6 @@ enum ChartPalette {
         })
     }
 
-    /// The flat hub color behind `centerColor`, for wedges that turn into a hub.
-    static func hub(isDark: Bool) -> RGB {
-        isDark ? RGB(red: 0.27, green: 0.27, blue: 0.27) : level
-    }
-
     static func fill(for segment: RingsChartLayout.Segment, highlighted: Bool = false) -> RGB {
         if segment.path == FreeSpaceInfo.sentinelPath {
             return highlighted ? freeSpaceHighlighted : freeSpace

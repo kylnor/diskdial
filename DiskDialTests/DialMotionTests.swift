@@ -96,7 +96,8 @@ struct DialMotionTests {
             let hubs = frame.items.filter { $0.hub == .disc }
             for item in frame.items {
                 let segment = item.segment
-                let key = "\(item.hub):\(segment.path)"
+                // The hub is one disc whatever it says. A folder may show in two rings while it moves up.
+                let key = item.hub == .disc ? "hub" : "\(segment.depth):\(segment.path)"
                 // A hub hides what lies under it as far as it is solid.
                 let cover = item.hub == .none ? hubs
                     .filter { $0.segment.outerRadius + 0.5 >= segment.outerRadius }
@@ -234,6 +235,57 @@ struct DialMotionTests {
         }
     }
 
+    @Test("every disc keeps its exact size: loading, pressed, opening, turning back and unwinding")
+    func discsNeverChangeSize() {
+        let files = DialFixture.disk()
+        let free = 120 * DialFixture.gigabyte
+        let disk = DialFixture.item(files)
+        // Folders with five, three and one level under them.
+        let folders = ["Users", "Users/kyle", "Users/kyle/Movies"].map { DialFixture.item(files, at: $0) }
+        // Measured once on a dial at rest. Every frame after that has to match it.
+        let rest = RingsChartLayout.layout(root: DialFixture.item([("a/b/c/d/e", 1_000_000)]), in: size)
+        let radii = rest.segments.map { [$0.innerRadius, $0.outerRadius] }
+        #expect(radii.count == 6 && radii[5][1] == rest.maxRadius)
+        var frames = 0
+        func check(_ stage: DialStage) {
+            guard let frame = stage.frame(isInteracting: false) else { return }
+            frames += 1
+            let hubs = frame.items.filter { $0.hub == .disc }
+            #expect(hubs.count == 1 && hubs.first?.opacity == 1)
+            let wrong = frame.items.first {
+                abs($0.segment.innerRadius - radii[$0.segment.depth][0]) > 1e-9
+                    || abs($0.segment.outerRadius - radii[$0.segment.depth][1]) > 1e-9
+            }
+            #expect(wrong == nil, "\(wrong?.segment.path ?? "")")
+        }
+        func play(_ stage: DialStage, _ item: ChartItem, frames: Int? = nil) {
+            stage.show(item, freeBytes: item.path == "/V" ? free : nil, isLive: false, animated: true)
+            if let frames {
+                for _ in 0..<frames { stage.step(dt: dt); check(stage) }
+            } else {
+                settle(stage) { check(stage) }
+            }
+        }
+
+        // The first folder found has one level, and the dial grows from there.
+        let stage = DialStage()
+        stage.resize(to: size.width)
+        for count in 1...files.count {
+            stage.show(DialFixture.item(Array(files.prefix(count))), freeBytes: free, isLive: true, animated: true)
+            for _ in 0..<38 { stage.step(dt: dt); check(stage) }
+        }
+        play(stage, disk)
+        stage.pressFolder(at: CGPoint(x: 240, y: 240 + (radii[1][0] + radii[1][1]) / 2))
+        for _ in 0..<30 { stage.step(dt: dt); check(stage) }
+        stage.releasePress()
+        for folder in folders { play(stage, folder) }
+        for folder in folders.dropLast().reversed() { play(stage, folder) }
+        play(stage, disk)
+        play(stage, folders[1], frames: 25)
+        play(stage, disk)
+        #expect(stage.folderPath == "/V" && frames > 900)
+    }
+
     @Test("first-ring wedges stay edge to edge the whole way")
     func cameraTiles() {
         let camera = camera()
@@ -366,21 +418,21 @@ struct DialMotionTests {
         #expect(heavy.seconds < 1.3)
     }
 
-    @Test("a pressed folder sinks and comes back")
-    func pressSinks() {
+    @Test("a pressed folder darkens and comes back")
+    func pressDarkens() {
         let stage = stage(DialFixture.item(DialFixture.disk()))
         let rest = stage.settledLayout!.segments.first { $0.path == "/V/Users" }!
         let angle = rest.startAngle + rest.sweep / 2
         let radius = (rest.innerRadius + rest.outerRadius) / 2
         stage.pressFolder(at: CGPoint(x: 240 + cos(angle) * radius, y: 240 + sin(angle) * radius))
         for _ in 0..<60 { stage.step(dt: dt) }
-        func outer() -> CGFloat {
-            stage.frame(isInteracting: false)!.items.first { $0.segment.path == "/V/Users" }!.segment.outerRadius
+        func shade() -> Double {
+            stage.frame(isInteracting: false)!.items.first { $0.segment.path == "/V/Users" }!.shade
         }
-        #expect(rest.outerRadius - outer() > 4)
+        #expect(shade() > 0.15)
         stage.releasePress()
         for _ in 0..<240 { stage.step(dt: dt) }
-        #expect(abs(outer() - rest.outerRadius) < 0.05)
+        #expect(shade() == 0)
         #expect(!stage.isDrilling)
     }
 }

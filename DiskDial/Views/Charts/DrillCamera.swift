@@ -11,8 +11,6 @@ struct DialItem: Equatable {
 
     var segment: RingsChartLayout.Segment
     var fill: ChartPalette.RGB
-    /// How far the fill has turned into the hub's own color.
-    var hubBlend: Double = 0
     /// Darkening under a pressed finger.
     var shade: Double = 0
     var opacity: Double = 1
@@ -21,8 +19,6 @@ struct DialItem: Equatable {
     var hub: Hub = .none
     /// What a hub says. A hub without one names its own folder.
     var readout: RingsChartLayout.CenterReadout?
-    /// Size of the hub when its folder rests. Its text scales with it.
-    var restingHubRadius: CGFloat?
 
     init(_ segment: RingsChartLayout.Segment) {
         self.segment = segment
@@ -44,8 +40,10 @@ struct DialItem: Equatable {
 /// The single path between a folder and one of its contents.
 ///
 /// `progress` 0 is the outer folder and 1 is the inner one. Opening runs it forward and unwinding
-/// runs it backward, so the way out is the way in. The clicked wedge widens until it is the whole
-/// circle, its neighbors are pushed around the dial, and the rings inside it slide into the hub.
+/// runs it backward, so the way out is the way in. The hub and every ring keep their exact size and
+/// place. Only angles move: the clicked wedge widens until it is the whole circle, its neighbors are
+/// pushed around the dial, and in each ring a folder splits into its contents. Going back they close
+/// up into the folder again.
 struct DrillCamera {
     let outer: RingsChartLayout.Layout
     let inner: RingsChartLayout.Layout
@@ -86,81 +84,52 @@ struct DrillCamera {
         let u = RingsChartMotion.clamp(progress)
         var items: [DialItem] = []
         items.reserveCapacity(outer.segments.count + inner.segments.count)
-        // Names ride along at both ends and step aside while the dial turns.
+        // Names step aside while the dial turns.
         let outerLabels = 1 - RingsChartMotion.smoothstep(0, 0.16, u)
-        let innerLabels = outerLabels + RingsChartMotion.smoothstep(0.78, 1, u)
+        let innerLabels = RingsChartMotion.smoothstep(0.78, 1, u)
+        // The contents are solid before the folder around them lets go, so no ring ever goes thin.
+        let contents = RingsChartMotion.smoothstep(0.06, 0.6, u)
+        let container = 1 - RingsChartMotion.smoothstep(0.6, 0.94, u)
+
+        // The hub is one disc the whole way. Only what it says changes, while it says nothing.
+        if let hub = (u < 0.5 ? outer : inner).segments.first {
+            var item = DialItem(hub.placed(
+                startAngle: 0, sweep: 2 * .pi, innerRadius: 0, outerRadius: hub.outerRadius
+            ))
+            item.labelOpacity = u < 0.5
+                ? 1 - RingsChartMotion.smoothstep(0, 0.4, u) : RingsChartMotion.smoothstep(0.6, 1, u)
+            items.append(item)
+        }
 
         let anchorPrefix = anchor.path.directoryPrefix
-
-        for segment in outer.segments {
-            if segment.path == anchor.path { continue }
-            if segment.depth > anchor.depth, segment.path.hasPrefix(anchorPrefix) { continue }
-            var item = DialItem(placed(segment, depthOffset: 0, u: u, embedded: false))
-            if segment.depth == 0 {
-                item.segment = segment.placed(
-                    startAngle: 0, sweep: 2 * .pi,
-                    innerRadius: 0, outerRadius: radius(boundary: 1, u: u)
-                )
-                item.restingHubRadius = segment.outerRadius
-                item.opacity = Double(RingsChartMotion.smoothstep(
-                    5, 22, Double(item.segment.outerRadius)
-                ))
-            } else {
-                item.opacity = DialItem(segment).opacity * Self.sliver(item.segment.sweep)
-            }
+        for segment in outer.segments where segment.depth > 0 {
+            let isInside = segment.path == anchor.path || segment.path.hasPrefix(anchorPrefix)
+            let isAround = !isInside && anchor.path.hasPrefix(segment.path.directoryPrefix)
+            var item = DialItem(swept(segment, from: segment.startAngle, sweep: segment.sweep, u: u))
+            item.opacity = DialItem(segment).opacity * Self.sliver(item.segment.sweep)
+                * (isInside || isAround ? container : 1)
             item.labelOpacity = outerLabels
+            item.edgeOpacity *= 1 - RingsChartMotion.smoothstep(0, 0.4, u)
             items.append(item)
         }
 
-        for segment in inner.segments {
-            let isFolder = segment.depth == 0
-            var item = DialItem(placed(segment, depthOffset: anchor.depth, u: u, embedded: true))
-            let outerPosition = (anchor.start + anchor.sweep * middle(segment) / (2 * .pi)) / (2 * .pi) * 200
-            let outerDepth = segment.depth + anchor.depth
-            let outerFill = ChartPalette.fill(position: outerPosition, depth: outerDepth, highlighted: false)
-            if isFolder {
-                item.hub = .none
-                item.fill = outerFill
-                item.hubBlend = RingsChartMotion.smoothstep(0.25, 0.92, u)
-                item.opacity = anchor.isShown
-                    ? DialItem.visibility(anchor.sweep, depth: 1) * (1 - u) + u
-                    : RingsChartMotion.smoothstep(0, 0.1, u)
-                item.labelOpacity = outerLabels
-                item.edgeOpacity = 0
-            } else {
+        guard contents > 0 else { return items }
+        for segment in inner.segments where segment.depth > 0 {
+            let start = anchor.start + anchor.sweep * segment.startAngle / (2 * .pi)
+            let sweep = anchor.sweep * segment.sweep / (2 * .pi)
+            var item = DialItem(swept(segment, from: start, sweep: sweep, u: u))
+            if segment.path != FreeSpaceInfo.sentinelPath {
                 // Color follows the place on the dial, so it travels round the palette with the wedge.
-                let position = outerPosition + (segment.colorPosition - outerPosition) * u
-                item.fill = ChartPalette.fill(position: position, depth: outerDepth, highlighted: false)
-                    .mixed(
-                        with: ChartPalette.fill(position: position, depth: segment.depth, highlighted: false),
-                        by: u
-                    )
-                // Contents too thin for the outer dial come in over the first half of the move.
-                let outside = DialItem.visibility(anchor.sweep * segment.sweep / (2 * .pi), depth: outerDepth)
-                let inside = DialItem(segment).opacity
-                item.opacity = (outside + (inside - outside) * RingsChartMotion.smoothstep(0, 0.55, u))
-                    * max(outside, Self.sliver(item.segment.sweep))
-                item.labelOpacity = innerLabels
-                let outerEdge = segment.depth + anchor.depth == ChartItem.maxDepth
-                    && segment.kind == .directory ? 1.0 : 0.0
-                item.edgeOpacity = outerEdge * (1 - RingsChartMotion.smoothstep(0, 0.4, u))
-                    + (segment.hasHiddenChildren ? RingsChartMotion.smoothstep(0.6, 1, u) : 0)
+                let position = (start + sweep / 2) / (2 * .pi) * 200
+                item.fill = ChartPalette.fill(
+                    position: position + (segment.colorPosition - position) * u,
+                    depth: segment.depth, highlighted: false
+                )
             }
+            item.opacity = DialItem(segment).opacity * Self.sliver(item.segment.sweep) * contents
+            item.labelOpacity = innerLabels
+            item.edgeOpacity *= RingsChartMotion.smoothstep(0.6, 1, u)
             items.append(item)
-        }
-
-        if let folder = inner.segments.first {
-            let seated = RingsChartMotion.smoothstep(0.8, 1, u)
-            if seated > 0 {
-                var hub = DialItem(folder.placed(
-                    startAngle: 0, sweep: 2 * .pi,
-                    innerRadius: 0, outerRadius: radius(boundary: anchor.depth + 1, u: u)
-                ))
-                hub.opacity = seated
-                hub.restingHubRadius = folder.outerRadius
-                hub.labelOpacity = RingsChartMotion.smoothstep(0.86, 1, u)
-                items.append(hub)
-            }
         }
         return items
     }
@@ -184,34 +153,14 @@ struct DrillCamera {
         return rest > 1e-9 ? start + sweep + (x - end) / rest * (full - start - sweep) : start + sweep
     }
 
-    /// Distance from the center of the line between ring `boundary - 1` and ring `boundary`.
-    func radius(boundary: Int, u: Double) -> CGFloat {
-        let rim = outer.maxRadius
-        let from = min(CGFloat(boundary) * outer.ringThickness, rim)
-        let to = min(max(CGFloat(boundary - anchor.depth) * inner.ringThickness, 0), rim)
-        // The wedge starts to widen a moment before it drops toward the hub.
-        return from + (to - from) * CGFloat(pow(u, 1.22))
-    }
-
-    private func middle(_ segment: RingsChartLayout.Segment) -> Double {
-        segment.startAngle + segment.sweep / 2
-    }
-
-    private func placed(
-        _ segment: RingsChartLayout.Segment, depthOffset: Int, u: Double, embedded: Bool
+    /// Turns a wedge to where it is now. It never leaves its ring.
+    private func swept(
+        _ segment: RingsChartLayout.Segment, from start: Double, sweep: Double, u: Double
     ) -> RingsChartLayout.Segment {
-        var start = segment.startAngle
-        var end = segment.startAngle + segment.sweep
-        if embedded {
-            start = anchor.start + anchor.sweep * start / (2 * .pi)
-            end = anchor.start + anchor.sweep * end / (2 * .pi)
-        }
         let from = angle(start, u: u)
-        let to = angle(end, u: u)
-        let depth = segment.depth + depthOffset
         return segment.placed(
-            startAngle: from, sweep: max(to - from, 0),
-            innerRadius: radius(boundary: depth, u: u), outerRadius: radius(boundary: depth + 1, u: u)
+            startAngle: from, sweep: max(angle(start + sweep, u: u) - from, 0),
+            innerRadius: segment.innerRadius, outerRadius: segment.outerRadius
         )
     }
 }

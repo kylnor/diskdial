@@ -131,8 +131,6 @@ struct LiveDial: Sendable {
     private(set) var isMoving = false
     /// Part of the circle taken by the folder. The rest is free space.
     private var used: DialSpring
-    /// Number of rings from the hub to the rim.
-    private var rings: DialSpring
     private var bytes: DialSpring
 
     init(root item: ChartItem, freeBytes: Int64? = nil, isLive: Bool = false) {
@@ -140,7 +138,6 @@ struct LiveDial: Sendable {
         self.freeBytes = freeBytes
         self.isLive = isLive
         used = DialSpring(Self.usedFraction(item, freeBytes: freeBytes))
-        rings = DialSpring(Self.ringCount(item))
         bytes = DialSpring(Double(item.size))
     }
 
@@ -150,16 +147,11 @@ struct LiveDial: Sendable {
         return free > 0 && total > 0 ? Double(item.size) / total : 1
     }
 
-    private static func ringCount(_ item: ChartItem) -> Double {
-        Double(max(RingsChartLayout.visibleDepth(item), 1) + 1)
-    }
-
     mutating func retarget(_ item: ChartItem, freeBytes: Int64?, isLive: Bool, snapsNew: Bool = false) {
         root.merge(item, keepsOrder: isLive, snapsNew: snapsNew)
         self.freeBytes = freeBytes
         self.isLive = isLive
         used.target = Self.usedFraction(item, freeBytes: freeBytes)
-        rings.target = Self.ringCount(item)
         bytes.target = Double(item.size)
         isMoving = true
     }
@@ -169,10 +161,8 @@ struct LiveDial: Sendable {
         let step = DialSpring.Step(omega: isLive ? Self.liveOmega : Self.settledOmega, dt: dt)
         var moving = root.advance(step)
         used.advance(step)
-        rings.advance(step)
         bytes.advance(step)
         if !used.settle(within: 0.00005) { moving = true }
-        if !rings.settle(within: 0.0005) { moving = true }
         if !bytes.settle(within: max(bytes.target * 0.0002, 1)) { moving = true }
         isMoving = moving
     }
@@ -203,8 +193,7 @@ struct LiveDial: Sendable {
     /// Where the wedges are now, or where they come to rest when `settled` is true.
     func layout(in size: CGSize, settled: Bool = false) -> RingsChartLayout.Layout {
         let maxRadius = RingsChartLayout.maxRadius(in: size)
-        let ringCount = settled ? rings.target : max(rings.value, 1)
-        let thickness = maxRadius / CGFloat(ringCount)
+        let thickness = RingsChartLayout.ringThickness(maxRadius: maxRadius)
         let usedSweep = 2 * .pi * min(max(settled ? used.target : used.value, 0), 1)
         let hubBytes = settled ? root.size : Int64(max(bytes.value, 0))
 
@@ -216,13 +205,14 @@ struct LiveDial: Sendable {
         )
         let free = max(freeBytes ?? 0, 0)
         if free > 0 {
+            let firstRing = RingsChartLayout.radii(depth: 1, thickness: thickness)
             segments.append(RingsChartLayout.Segment(
                 path: FreeSpaceInfo.sentinelPath, name: FreeSpaceInfo.name,
                 size: free, kind: .synthetic, depth: 1,
                 fractionOfRoot: Double(free) / (Double(root.size) + Double(free)),
                 hasHiddenChildren: false,
                 startAngle: usedSweep, sweep: 2 * .pi - usedSweep,
-                innerRadius: thickness, outerRadius: thickness * 2,
+                innerRadius: firstRing.inner, outerRadius: firstRing.outer,
                 colorPosition: 0
             ))
         }
@@ -245,12 +235,12 @@ struct LiveDial: Sendable {
         thickness: CGFloat, settled: Bool, into segments: inout [RingsChartLayout.Segment]
     ) {
         guard depth == 0 || sweep >= RingsChartLayout.itemMinAngle else { return }
-        let inner = CGFloat(depth) * thickness
+        let disc = RingsChartLayout.radii(depth: depth, thickness: thickness)
         segments.append(RingsChartLayout.Segment(
             path: node.path, name: node.name, size: size, kind: node.kind, depth: depth,
             fractionOfRoot: node.fractionOfRoot, hasHiddenChildren: node.hasHiddenChildren,
             startAngle: start, sweep: sweep,
-            innerRadius: inner, outerRadius: inner + thickness,
+            innerRadius: disc.inner, outerRadius: disc.outer,
             colorPosition: (start + sweep / 2) / (2 * .pi) * 200
         ))
         func share(_ child: Node) -> Double {

@@ -228,9 +228,10 @@ struct DialFlywheelTests {
     func rimBoundariesAndVelocityTracker() {
         let layout = makeWeightedLayout(scaleBytes: 100_000_000)
 
-        // Interior wedge point is NOT in bezel ring.
-        let wedgePoint = CGPoint(x: layout.center.x + layout.maxRadius - 4, y: layout.center.y)
+        // Neither a wedge nor the empty outermost ring is in the bezel ring.
+        let wedgePoint = CGPoint(x: layout.center.x + layout.ringThickness * 2, y: layout.center.y)
         #expect(!layout.isInBezelRing(wedgePoint))
+        #expect(!layout.isInBezelRing(CGPoint(x: layout.center.x + layout.maxRadius - 4, y: layout.center.y)))
         #expect(layout.segment(at: wedgePoint) != nil)
 
         // Bezel grip ring point IS in bezel ring and NOT a wedge.

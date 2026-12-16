@@ -5,8 +5,6 @@ enum RingsChartMotion {
     static let minDuration: Double = 0.24
     static let maxDuration: Double = 0.72
     static let hoverLiftDuration: Double = 0.16
-    static let hoverLiftPoints: CGFloat = 4.0
-    static let centerHoverLiftPoints: CGFloat = 2.0
     static let inertiaStopThreshold: Double = 0.035
 
     struct AnimatedSegment: Equatable {
@@ -134,8 +132,8 @@ enum RingsChartMotion {
         return clamp(elapsed / duration)
     }
 
-    /// Interpolates a segment blooming radially outward from the center hub with mass-weighted damping.
-    static func bloomFromCenter(
+    /// Fans a wedge open inside its own ring, the inner rings first. No disc changes size.
+    static func bloom(
         _ segment: RingsChartLayout.Segment,
         progress: Double,
         mass: Double = 0.5
@@ -148,51 +146,25 @@ enum RingsChartMotion {
         let stagger = min(Double(segment.depth) * 0.08, 0.30)
         let localT = clamp((t - stagger) / max(1.0 - stagger, 0.001))
         let segMass = segment.depth == 0 ? mass : max(massFactor(forBytes: segment.size), mass * 0.6)
-        let radial = criticallyDamped(localT, mass: segMass)
         let angular = criticallyDamped(localT, mass: segMass * 0.85)
 
         if segment.depth == 0 {
-            let scaledOuter = segment.outerRadius * CGFloat(0.24 + 0.76 * radial)
-            let morphed = segment.placed(
-                startAngle: segment.startAngle,
-                sweep: segment.sweep,
-                innerRadius: 0,
-                outerRadius: scaledOuter
-            )
             return AnimatedSegment(
-                segment: morphed,
-                opacity: clamp(localT * 1.9),
-                labelOpacity: smoothstep(0.45, 0.92, localT)
+                segment: segment, opacity: 1, labelOpacity: smoothstep(0.45, 0.92, localT)
             )
         }
 
         let midAngle = segment.startAngle + segment.sweep / 2
         let currentSweep = segment.sweep * (0.62 + 0.38 * angular)
         let morphed = segment.placed(
-                startAngle: midAngle - currentSweep / 2,
+            startAngle: midAngle - currentSweep / 2,
             sweep: currentSweep,
-            innerRadius: segment.innerRadius * CGFloat(radial),
-            outerRadius: segment.outerRadius * CGFloat(radial)
+            innerRadius: segment.innerRadius, outerRadius: segment.outerRadius
         )
         return AnimatedSegment(
             segment: morphed,
             opacity: clamp(localT * 2.2),
             labelOpacity: smoothstep(0.65, 1.0, localT)
-        )
-    }
-
-    /// Expands a hovered or focused segment gently outward like a machined dial detent.
-    static func hoveredGeometry(
-        _ segment: RingsChartLayout.Segment,
-        liftProgress: Double
-    ) -> RingsChartLayout.Segment {
-        let lift = CGFloat(easeOutCubic(clamp(liftProgress)))
-        let expansion = segment.depth == 0 ? centerHoverLiftPoints * lift : hoverLiftPoints * lift
-        return segment.placed(
-                startAngle: segment.startAngle,
-            sweep: segment.sweep,
-            innerRadius: segment.innerRadius,
-            outerRadius: segment.outerRadius + expansion
         )
     }
 

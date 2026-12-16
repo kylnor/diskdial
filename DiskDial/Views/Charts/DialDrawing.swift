@@ -12,6 +12,7 @@ enum DialDrawing {
             layout: frame.layout, rotation: frame.rotation, pawlAngle: frame.pawlAngle,
             highContrast: highContrast, isDark: isDark, in: &context
         )
+        drawTracks(layout: frame.layout, highContrast: highContrast, isDark: isDark, in: &context)
         for var item in frame.items {
             if item.hub == .none {
                 item.segment = item.segment.placed(
@@ -22,6 +23,26 @@ enum DialDrawing {
             draw(
                 item, layout: frame.layout, highContrast: highContrast, isDark: isDark,
                 in: &context
+            )
+        }
+    }
+
+    /// The grooves the rings turn in. They show where a folder has no more levels.
+    private static func drawTracks(
+        layout: RingsChartLayout.Layout, highContrast: Bool, isDark: Bool, in context: inout GraphicsContext
+    ) {
+        let base: Color = isDark ? .white : .black
+        func disc(_ radius: CGFloat) -> Path {
+            Path(ellipseIn: CGRect(
+                x: layout.center.x - radius, y: layout.center.y - radius,
+                width: radius * 2, height: radius * 2
+            ))
+        }
+        context.fill(disc(layout.maxRadius), with: .color(base.opacity(isDark ? 0.035 : 0.03)))
+        for depth in 1...ChartItem.maxDepth {
+            context.stroke(
+                disc(RingsChartLayout.radii(depth: depth, thickness: layout.ringThickness).outer),
+                with: .color(base.opacity(highContrast ? 0.22 : 0.08)), lineWidth: 0.75
             )
         }
     }
@@ -147,7 +168,6 @@ enum DialDrawing {
             : .black.opacity(highContrast ? 0.65 : 0.26)
         let borderWidth = RingsChartLayout.borderWidth * (highContrast ? 1.4 : 1)
         let rgb = item.fill
-            .mixed(with: ChartPalette.hub(isDark: isDark), by: item.hubBlend)
             .mixed(with: ChartPalette.fill(for: segment, highlighted: true), by: highlight)
             .shaded(by: item.shade)
 
@@ -208,13 +228,7 @@ enum DialDrawing {
                 var labelContext = context
                 labelContext.opacity *= labelOpacity
                 let readout = item.readout ?? .root(name: segment.name, size: segment.size, freeBytes: nil)
-                // Laid out once for the resting size and scaled with the hub, so no line drops out on the way.
-                let restingRadius = item.restingHubRadius ?? segment.outerRadius
-                let scale = restingRadius > 0 ? segment.outerRadius / restingRadius : 1
-                labelContext.translateBy(x: layout.center.x, y: layout.center.y)
-                labelContext.scaleBy(x: scale, y: scale)
-                labelContext.translateBy(x: -layout.center.x, y: -layout.center.y)
-                drawCenterLabel(for: readout, outerRadius: restingRadius, layout: layout, in: &labelContext)
+                drawCenterLabel(for: readout, outerRadius: segment.outerRadius, layout: layout, in: &labelContext)
             }
             return
         }

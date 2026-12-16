@@ -96,7 +96,8 @@ struct ChartModelTests {
         #expect(big != nil)
         if let big {
             #expect(abs(big.sweep - 0.6 * 2 * .pi) < 0.001)
-            #expect(big.innerRadius == layout.ringThickness)
+            #expect(big.innerRadius == rootSegment.outerRadius)
+            #expect(abs(big.outerRadius - big.innerRadius - layout.ringThickness) < 1e-9)
             let a = layout.segments.first { $0.name == "a.bin" }
             #expect(a != nil)
             if let a {
@@ -174,25 +175,22 @@ struct ChartModelTests {
         #expect(coasted > 0)
     }
 
-    @Test("motion: center bloom lands on exact target geometry at progress 1")
+    @Test("motion: bloom stays in its ring and lands on exact target geometry at progress 1")
     func motionEndpoints() {
         let tree = makeTree()
         let root = ChartItem.build(from: tree, at: FileTree.rootID, name: "/Volumes/T", path: "/Volumes/T")
         let rootLayout = RingsChartLayout.layout(root: root, in: CGSize(width: 400, height: 400))
         let bigAnchor = rootLayout.segments.first { $0.name == "big" }!
 
-        let bloomStart = RingsChartMotion.bloomFromCenter(bigAnchor, progress: 0)
-        #expect(bloomStart.segment.outerRadius == 0)
+        let bloomStart = RingsChartMotion.bloom(bigAnchor, progress: 0)
+        #expect(bloomStart.segment.outerRadius == bigAnchor.outerRadius)
+        #expect(bloomStart.segment.sweep < bigAnchor.sweep)
         #expect(bloomStart.opacity == 0)
 
-        let bloomEnd = RingsChartMotion.bloomFromCenter(bigAnchor, progress: 1)
+        let bloomEnd = RingsChartMotion.bloom(bigAnchor, progress: 1)
         #expect(bloomEnd.segment == bigAnchor)
         #expect(bloomEnd.opacity == 1)
         #expect(bloomEnd.labelOpacity == 1)
-
-        let hovered = RingsChartMotion.hoveredGeometry(bigAnchor, liftProgress: 1)
-        #expect(abs(hovered.outerRadius - (bigAnchor.outerRadius + RingsChartMotion.hoverLiftPoints)) < 0.001)
-        #expect(hovered.innerRadius == bigAnchor.innerRadius)
 
         #expect(RingsChartMotion.progress(elapsed: -0.1, duration: 0.5) == 0)
         #expect(abs(RingsChartMotion.progress(elapsed: 0.25, duration: 0.5) - 0.5) < 0.001)

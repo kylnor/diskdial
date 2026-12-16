@@ -714,9 +714,7 @@ private struct HoverCanvasLayer: View {
         Canvas { context, size in
             guard let path, var item = frame.items.first(where: { $0.segment.path == path }) else { return }
             let segment = item.segment
-            item.segment = RingsChartMotion.hoveredGeometry(
-                RingsChartMotion.rotated(segment, by: frame.rotation), liftProgress: lift
-            )
+            item.segment = RingsChartMotion.rotated(segment, by: frame.rotation)
             DialDrawing.draw(
                 item, layout: frame.layout, highlight: RingsChartMotion.easeOutCubic(lift),
                 highContrast: highContrast, isDark: isDark,

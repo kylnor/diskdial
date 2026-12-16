@@ -492,7 +492,7 @@ final class DialStage {
         } else if let bloom {
             let progress = RingsChartMotion.progress(elapsed: bloom.elapsed, duration: bloom.duration)
             items = layout.segments.map { segment in
-                let shown = RingsChartMotion.bloomFromCenter(segment, progress: progress, mass: bloom.mass)
+                let shown = RingsChartMotion.bloom(segment, progress: progress, mass: bloom.mass)
                 var item = DialItem(shown.segment)
                 item.opacity = DialItem.visibility(segment.sweep, depth: segment.depth) * shown.opacity
                 item.labelOpacity = shown.labelOpacity
@@ -522,21 +522,14 @@ final class DialStage {
         )
     }
 
-    /// Pushes the pressed folder toward the hub, with everything inside it.
+    /// Darkens the pressed folder, with everything inside it. Its size stays the same.
     private static func sink(_ items: inout [DialItem], under press: Press) {
         let amount = RingsChartMotion.clamp(press.depth.value)
-        let travel = CGFloat((1.5 + 6.5 * press.mass) * amount)
-        let shade = (0.05 + 0.13 * press.mass) * amount
+        let shade = (0.08 + 0.20 * press.mass) * amount
         let prefix = press.path.directoryPrefix
         for index in items.indices where items[index].hub == .none {
-            let segment = items[index].segment
-            let isFolder = segment.path == press.path
-            guard isFolder || segment.path.hasPrefix(prefix) else { continue }
-            items[index].segment = segment.placed(
-                startAngle: segment.startAngle, sweep: segment.sweep,
-                innerRadius: isFolder ? segment.innerRadius : max(segment.innerRadius - travel, 0),
-                outerRadius: max(segment.outerRadius - travel, segment.innerRadius)
-            )
+            let path = items[index].segment.path
+            guard path == press.path || path.hasPrefix(prefix) else { continue }
             items[index].shade = shade
         }
     }

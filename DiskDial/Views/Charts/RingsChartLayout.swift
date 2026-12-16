@@ -10,6 +10,8 @@ enum RingsChartLayout {
     static let borderWidth: CGFloat = 0.85
     static let padding: CGFloat = 24
     static let topIndexAngle: Double = 1.5 * .pi
+    /// Radius of the hub, in ring thicknesses. Wide enough for a size and the free space under it.
+    static let hubRings: CGFloat = 1.5
 
     struct Segment: Equatable {
         let path: String
@@ -142,7 +144,7 @@ enum RingsChartLayout {
     static func layout(root: ChartItem, in size: CGSize, freeBytes: Int64? = nil) -> Layout {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
         let maxRadius = maxRadius(in: size)
-        let thickness = maxRadius / CGFloat(max(visibleDepth(root), 1) + 1)
+        let thickness = ringThickness(maxRadius: maxRadius)
 
         let free = max(freeBytes ?? 0, 0)
         let total = Double(root.size) + Double(free)
@@ -156,13 +158,14 @@ enum RingsChartLayout {
             thickness: thickness, into: &segments
         )
         if free > 0 {
+            let firstRing = radii(depth: 1, thickness: thickness)
             segments.append(Segment(
                 path: FreeSpaceInfo.sentinelPath, name: FreeSpaceInfo.name,
                 size: free, kind: .synthetic, depth: 1,
                 fractionOfRoot: Double(free) / total,
                 hasHiddenChildren: false,
                 startAngle: usedSweep, sweep: 2 * .pi - usedSweep,
-                innerRadius: thickness, outerRadius: thickness * 2,
+                innerRadius: firstRing.inner, outerRadius: firstRing.outer,
                 colorPosition: 0
             ))
         }
@@ -189,8 +192,16 @@ enum RingsChartLayout {
         max(min(size.width, size.height) / 2 - padding, 1)
     }
 
-    static func visibleDepth(_ item: ChartItem) -> Int {
-        max(item.depth, item.children.map(visibleDepth).max() ?? item.depth)
+    static func ringThickness(maxRadius: CGFloat) -> CGFloat {
+        maxRadius / (hubRings + CGFloat(ChartItem.maxDepth))
+    }
+
+    /// Where the disc for `depth` starts and ends. Every folder uses the same hub and the same five
+    /// rings, however deep it is, so no disc changes size when the dial opens, unwinds or loads.
+    static func radii(depth: Int, thickness: CGFloat) -> (inner: CGFloat, outer: CGFloat) {
+        guard depth > 0 else { return (0, thickness * hubRings) }
+        let inner = thickness * (hubRings + CGFloat(depth - 1))
+        return (inner, inner + thickness)
     }
 
     private static func wedgeMass(for segment: Segment) -> Double {
@@ -294,14 +305,14 @@ enum RingsChartLayout {
     ) {
         guard item.depth == 0 || sweep >= itemMinAngle else { return }
 
-        let innerRadius = CGFloat(item.depth) * thickness
+        let disc = radii(depth: item.depth, thickness: thickness)
         segments.append(Segment(
             path: item.path, name: item.name, size: item.size,
             kind: item.kind, depth: item.depth,
             fractionOfRoot: item.fractionOfRoot,
             hasHiddenChildren: item.hasHiddenChildren,
             startAngle: startAngle, sweep: sweep,
-            innerRadius: innerRadius, outerRadius: innerRadius + thickness,
+            innerRadius: disc.inner, outerRadius: disc.outer,
             colorPosition: (startAngle + sweep / 2) / (2 * .pi) * 200
         ))
 
