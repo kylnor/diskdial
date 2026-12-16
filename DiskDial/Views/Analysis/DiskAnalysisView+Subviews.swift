@@ -33,6 +33,7 @@ extension DiskAnalysisView {
         .lineLimit(1)
         .minimumScaleFactor(0.8)
         .padding(.horizontal, FileColumns.inset * 2)
+        .padding(.trailing, FileColumns.explain)
         .padding(.vertical, 5)
         .contentShape(Rectangle())
         .contextMenu { FileListColumnToggles() }

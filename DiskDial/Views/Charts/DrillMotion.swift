@@ -3,18 +3,24 @@ import Foundation
 /// Drives a `DrillCamera` between 0 and 1 with the weight of the folder.
 ///
 /// The target is first passed through a short lag, so a heavy folder has to be broken loose before
-/// it sweeps. Turning back halfway keeps the current speed and bends it the other way.
+/// it sweeps. Before that it can be held for a moment, like a tumbler that has not given yet.
+/// Turning back halfway keeps the current speed and bends it the other way.
 struct DrillMotion: Equatable, Sendable {
     private(set) var progress: Double
     private(set) var speed: Double = 0
     private(set) var target: Double
     private var pull: Double
     let mass: Double
-    var isHurried = false
+    /// Seconds left before the folder breaks loose.
+    private var hold: Double
+    var isHurried = false {
+        didSet { if isHurried { hold = 0 } }
+    }
 
     /// `mass` runs from 0 for a megabyte to 1 for a hundred gigabytes.
-    init(opening: Bool, mass: Double) {
+    init(opening: Bool, mass: Double, hold: Double = 0) {
         self.mass = RingsChartMotion.clamp(mass)
+        self.hold = max(hold, 0)
         progress = opening ? 0 : 1
         pull = progress
         target = opening ? 1 : 0
@@ -23,6 +29,7 @@ struct DrillMotion: Equatable, Sendable {
     var omega: Double { (15 - 6.2 * mass) * (isHurried ? 2.2 : 1) }
     private var lag: Double { (0.022 + 0.075 * mass) / (isHurried ? 2.2 : 1) }
 
+    var isHeld: Bool { hold > 0 }
     var isDone: Bool { progress == target && speed == 0 }
 
     /// How far along the current direction is, from 0 to 1.
@@ -33,11 +40,16 @@ struct DrillMotion: Equatable, Sendable {
 
     mutating func reverse() {
         target = 1 - target
+        hold = 0
     }
 
     mutating func advance(dt: Double) {
         guard !isDone else { return }
         var remaining = dt
+        if hold > 0 {
+            remaining = dt - hold
+            hold = remaining > -1e-9 ? 0 : -remaining
+        }
         while remaining > 1e-9 {
             let h = min(remaining, 1.0 / 240.0)
             remaining -= h

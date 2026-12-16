@@ -6,6 +6,8 @@ import Foundation
 final class DialStage {
     enum Event {
         case crossings([DialFlywheel.SeamCrossing])
+        /// A clicked folder gave way and starts to move.
+        case brokeLoose(mass: Double, direction: Double)
         case landed(mass: Double, direction: Double)
         case changedFolder
     }
@@ -18,6 +20,8 @@ final class DialStage {
         var pawlAngle: Double
         var hoverLift: Double
         var isDrilling: Bool
+        /// Clicked, and not moving yet.
+        var isHeld: Bool
     }
 
     private struct Drill {
@@ -30,14 +34,21 @@ final class DialStage {
         var otherRotation: Double
         var motion: DrillMotion
         var pull: Double
+        var hasBrokenLoose = false
         var hasLanded = false
     }
 
     private struct Press {
+        /// How long a click waits for its folder to arrive before it lets go again.
+        static let patience = 0.4
+
         var path: String
+        var isHub: Bool
         var mass: Double
         var pull: Double
         var depth = DialSpring(0)
+        /// Seconds since the click, until the folder starts to open.
+        var sinceClick: Double?
     }
 
     private struct Spin {
@@ -87,6 +98,7 @@ final class DialStage {
     // MARK: - State the view asks about
 
     var isDrilling: Bool { drill != nil }
+    var isHeld: Bool { drill?.motion.isHeld == true }
     var isSpinning: Bool { spin != nil }
     var isRearranging: Bool { dial?.isMoving == true || flywheel.isMoving || spin != nil }
     var folderPath: String? { dial?.root.path }
@@ -172,7 +184,8 @@ final class DialStage {
         path != folder && path.hasPrefix(folder.directoryPrefix)
     }
 
-    private func travel(to destination: Destination, from dial: LiveDial) {
+    /// `holds` is false for a folder that was already waiting its turn.
+    private func travel(to destination: Destination, from dial: LiveDial, holds: Bool = true) {
         spin = nil
         flywheel.cancelCoast()
         let root = destination.root
@@ -193,6 +206,7 @@ final class DialStage {
         guard opening || closing,
               let anchor = DrillCamera.anchor(for: innerPath, in: outer.layout(in: size)) else {
             restRotations.removeAll()
+            letGo()
             replaceDial(next)
             turnHome()
             startBloom(root)
@@ -217,15 +231,25 @@ final class DialStage {
         let mass = RingsChartMotion.weight(
             bytes: inner.root.size, share: anchor.sweep / full
         )
+        let pull = DialSway.pull(
+            screenAngle: anchor.middle + outerRotation,
+            turning: .pi + innerRotation - anchor.middle - outerRotation
+        )
+        // The beat counts from the click, however long the folder took to arrive.
+        let hold = RingsChartMotion.catchDuration(mass: mass) - (press?.sinceClick ?? 0)
         drill = Drill(
             other: dial, opening: opening, anchorPath: innerPath, lastAnchor: anchor,
             otherRotation: leaving,
-            motion: DrillMotion(opening: opening, mass: mass),
-            pull: DialSway.pull(
-                screenAngle: anchor.middle + outerRotation,
-                turning: .pi + innerRotation - anchor.middle - outerRotation
-            )
+            motion: DrillMotion(opening: opening, mass: mass, hold: holds ? hold : 0),
+            pull: pull
         )
+        if holds, hold > 0 {
+            var held = Press(path: innerPath, isHub: closing, mass: mass, pull: pull)
+            if let press, press.path == held.path { held.depth = press.depth }
+            held.depth.target = 1
+            press = held
+            sway.lean(pull: pull, mass: mass, amount: 1)
+        }
         replaceDial(next)
         flywheel.setRotation(opening ? innerRotation : outerRotation)
         pawl.reset()
@@ -242,8 +266,14 @@ final class DialStage {
         drill.opening.toggle()
         drill.motion.reverse()
         drill.motion.isHurried = false
-        drill.hasLanded = false
+        // A folder that never moved has nothing to land.
+        drill.hasLanded = !drill.hasBrokenLoose
+        if drill.hasBrokenLoose {
+            events.append(.brokeLoose(mass: drill.motion.mass, direction: drill.opening ? 1 : -1))
+        }
+        drill.hasBrokenLoose = true
         self.drill = drill
+        letGo()
     }
 
     private func replaceDial(_ next: LiveDial) {
@@ -275,24 +305,44 @@ final class DialStage {
     // MARK: - Touch
 
     /// A folder gives under the pointer, more the heavier it is, and the dial leans toward it.
-    func pressFolder(at point: CGPoint) {
+    /// The hub gives too, straight down. Returns the weight of what was pressed.
+    @discardableResult
+    func pressFolder(at point: CGPoint) -> Double? {
         guard drill == nil, let layout = shown(),
               let segment = layout.segment(at: point, rotation: flywheel.visualRotation),
-              segment.depth > 0, segment.kind == .directory else { return }
+              segment.depth == 0 || segment.kind == .directory else { return nil }
+        let isHub = segment.depth == 0
         let middle = segment.startAngle + segment.sweep / 2 + flywheel.visualRotation
         var next = Press(
-            path: segment.path,
+            path: segment.path, isHub: isHub,
             mass: RingsChartMotion.weight(bytes: segment.size, share: segment.sweep / (2 * .pi)),
-            pull: DialSway.pull(screenAngle: middle, turning: 1)
+            pull: isHub ? 0 : DialSway.pull(screenAngle: middle, turning: 1)
         )
         if let press, press.path == next.path { next.depth = press.depth }
         next.depth.target = 1
         press = next
         sway.lean(pull: next.pull, mass: next.mass, amount: 1)
+        return next.mass
     }
 
+    /// The pointer came up. A clicked folder stays down until it breaks loose.
     func releasePress() {
+        guard press?.sinceClick == nil, !isHeld else { return }
+        letGo()
+    }
+
+    /// The press became a click, so what is pressed stays down while its folder gets ready.
+    func clickPress() {
+        guard drill == nil, var press else { return }
+        press.sinceClick = 0
+        press.depth.target = 1
+        self.press = press
+        sway.lean(pull: press.pull, mass: press.mass, amount: 1)
+    }
+
+    private func letGo() {
         guard press != nil else { return }
+        press?.sinceClick = nil
         press?.depth.target = 0
         sway.lean(pull: 0, mass: 0, amount: 0)
     }
@@ -411,6 +461,10 @@ final class DialStage {
     }
 
     private func stepPress(dt: Double) {
+        if let waited = press?.sinceClick {
+            press?.sinceClick = waited + dt
+            if waited + dt > Press.patience { letGo() }
+        }
         guard var press else { return }
         press.depth.advance(DialSpring.Step(omega: 34 - 14 * press.mass, dt: dt))
         if press.depth.settle(within: 0.002), press.depth.target == 0 {
@@ -424,6 +478,11 @@ final class DialStage {
         guard var drill else { return }
         if drill.other.isMoving { drill.other.advance(dt: dt) }
         drill.motion.advance(dt: dt)
+        if !drill.hasBrokenLoose, !drill.motion.isHeld {
+            drill.hasBrokenLoose = true
+            events.append(.brokeLoose(mass: drill.motion.mass, direction: drill.opening ? 1 : -1))
+            letGo()
+        }
         sway.push(
             pull: drill.pull, mass: drill.motion.mass,
             relativeSpeed: drill.motion.relativeSpeed, dt: dt
@@ -443,7 +502,7 @@ final class DialStage {
                 self.dial?.retarget(queued.root, freeBytes: queued.freeBytes, isLive: queued.isLive)
                 refreshSettledLayout()
             } else {
-                travel(to: queued, from: dial)
+                travel(to: queued, from: dial, holds: false)
             }
         }
         events.append(.changedFolder)
@@ -518,18 +577,19 @@ final class DialStage {
             hoverLift: RingsChartMotion.progress(
                 elapsed: hoverElapsed, duration: RingsChartMotion.hoverLiftDuration
             ) * (1 - (press?.depth.value ?? 0)),
-            isDrilling: drill != nil
+            isDrilling: drill != nil,
+            isHeld: isHeld
         )
     }
 
-    /// Darkens the pressed folder, with everything inside it. Its size stays the same.
+    /// Darkens the pressed folder with everything inside it, or the hub. Nothing changes size.
     private static func sink(_ items: inout [DialItem], under press: Press) {
         let amount = RingsChartMotion.clamp(press.depth.value)
         let shade = (0.08 + 0.20 * press.mass) * amount
         let prefix = press.path.directoryPrefix
-        for index in items.indices where items[index].hub == .none {
+        for index in items.indices where (items[index].hub == .disc) == press.isHub {
             let path = items[index].segment.path
-            guard path == press.path || path.hasPrefix(prefix) else { continue }
+            guard press.isHub || path == press.path || path.hasPrefix(prefix) else { continue }
             items[index].shade = shade
         }
     }

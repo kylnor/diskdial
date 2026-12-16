@@ -281,7 +281,7 @@ struct DialMotionTests {
         for folder in folders { play(stage, folder) }
         for folder in folders.dropLast().reversed() { play(stage, folder) }
         play(stage, disk)
-        play(stage, folders[1], frames: 25)
+        play(stage, folders[1], frames: 45)
         play(stage, disk)
         #expect(stage.folderPath == "/V" && frames > 900)
     }
@@ -348,10 +348,10 @@ struct DialMotionTests {
         watch.see(stage)
         play(users)
         play(disk)
-        play(users, frames: 24)
+        play(users, frames: 46)
         play(disk, frames: 10)
         play(users)
-        play(kyle, frames: 18)
+        play(kyle, frames: 40)
         play(disk)
         #expect(stage.folderPath == "/V")
         #expect(!stage.isDrilling)
@@ -376,7 +376,7 @@ struct DialMotionTests {
         let files = DialFixture.disk()
         let stage = stage(DialFixture.item(files))
         stage.show(DialFixture.item(files, at: "Users"), freeBytes: nil, isLive: false, animated: true)
-        for _ in 0..<12 { stage.step(dt: dt) }
+        for _ in 0..<34 { stage.step(dt: dt) }
         stage.show(DialFixture.item(files, at: "Library"), freeBytes: nil, isLive: false, animated: true)
         settle(stage)
         #expect(stage.folderPath == "/V/Library")
@@ -415,7 +415,104 @@ struct DialMotionTests {
         #expect(heavy.sway > light.sway * 2)
         #expect(heavy.sway < 0.12)
         #expect(heavy.seconds > light.seconds)
-        #expect(heavy.seconds < 1.3)
+        #expect(heavy.seconds < 1.3 + RingsChartMotion.catchDuration(mass: 1))
+    }
+
+    /// Seconds until anything turns, checking that nothing has moved and the press stays down before that.
+    private func secondsHeld(_ stage: DialStage) -> Double {
+        let before = stage.frame(isInteracting: false)!.items.filter { $0.opacity > 0 }.map(\.segment)
+        var time = 0.0
+        while stage.isHeld, time < 1 {
+            let shown = stage.frame(isInteracting: false)!.items.filter { $0.opacity > 0 }.map(\.segment)
+            #expect(shown == before)
+            stage.step(dt: dt)
+            time += dt
+        }
+        return time
+    }
+
+    private func shade(_ stage: DialStage, hub: Bool = false) -> Double {
+        stage.frame(isInteracting: false)!.items
+            .first { hub ? $0.hub == .disc : $0.segment.path == "/V/Users" && $0.hub == .none }!.shade
+    }
+
+    private func brokeLoose(_ stage: DialStage) -> [Double] {
+        stage.takeEvents().compactMap { if case .brokeLoose(_, let direction) = $0 { direction } else { nil } }
+    }
+
+    @Test("a folder stays down for a beat before it breaks loose, longer when heavy, both ways")
+    func clickCatches() {
+        func play(scale: Double) -> (opening: Double, unwinding: Double) {
+            let files = DialFixture.disk(scale: scale)
+            let stage = stage(DialFixture.item(files))
+            stage.show(DialFixture.item(files, at: "Users"), freeBytes: nil, isLive: false, animated: true)
+            #expect(brokeLoose(stage).isEmpty)
+            let opening = secondsHeld(stage)
+            #expect(shade(stage) > 0.03)
+            #expect(brokeLoose(stage) == [1])
+            settle(stage)
+            _ = stage.takeEvents()
+            stage.show(DialFixture.item(files), freeBytes: nil, isLive: false, animated: true)
+            let unwinding = secondsHeld(stage)
+            #expect(shade(stage, hub: true) > 0.03)
+            #expect(brokeLoose(stage) == [-1])
+            settle(stage)
+            for _ in 0..<120 { stage.step(dt: dt) }
+            #expect(shade(stage, hub: true) == 0)
+            return (opening, unwinding)
+        }
+        let light = play(scale: 0.0001)
+        let heavy = play(scale: 1)
+        #expect(abs(light.opening - light.unwinding) < dt * 1.5 && abs(heavy.opening - heavy.unwinding) < dt * 1.5)
+        #expect(light.opening > 0.04)
+        #expect(heavy.opening > light.opening * 1.5)
+        #expect(heavy.opening < 0.2)
+    }
+
+    @Test("the beat counts from the click, and the folder never comes up while its contents are fetched")
+    func catchCountsFromClick() {
+        let files = DialFixture.disk()
+        let stage = stage(DialFixture.item(files))
+        let rest = stage.settledLayout!.segments.first { $0.path == "/V/Users" }!
+        let angle = rest.startAngle + rest.sweep / 2
+        let radius = (rest.innerRadius + rest.outerRadius) / 2
+        #expect(stage.pressFolder(at: CGPoint(x: 240 + cos(angle) * radius, y: 240 + sin(angle) * radius)) != nil)
+        for _ in 0..<10 { stage.step(dt: dt) }
+        stage.releasePress()
+        stage.clickPress()
+        var last = shade(stage)
+        for _ in 0..<12 {
+            stage.step(dt: dt)
+            #expect(shade(stage) >= last)
+            last = shade(stage)
+        }
+        stage.show(DialFixture.item(files, at: "Users"), freeBytes: nil, isLive: false, animated: true)
+        #expect(shade(stage) == last)
+        let expected = RingsChartMotion.catchDuration(mass: RingsChartMotion.weight(bytes: rest.size, share: rest.sweep / (2 * .pi)))
+        #expect(abs(secondsHeld(stage) + 12 * dt - expected) < dt * 1.5)
+    }
+
+    @Test("going back during the beat moves nothing and makes no sound")
+    func turningBackWhileHeld() {
+        let files = DialFixture.disk()
+        let stage = stage(DialFixture.item(files))
+        stage.show(DialFixture.item(files, at: "Users"), freeBytes: nil, isLive: false, animated: true)
+        for _ in 0..<6 { stage.step(dt: dt) }
+        stage.show(DialFixture.item(files), freeBytes: nil, isLive: false, animated: true)
+        stage.step(dt: dt)
+        #expect(!stage.isDrilling && stage.folderPath == "/V")
+        for case .brokeLoose in stage.takeEvents() { Issue.record("made a sound") }
+    }
+
+    @Test("a click that opens nothing lets go again")
+    func clickWithoutFolderLetsGo() {
+        let stage = stage(DialFixture.item(DialFixture.disk()))
+        #expect(stage.pressFolder(at: CGPoint(x: 240, y: 240)) != nil)
+        stage.clickPress()
+        for _ in 0..<30 { stage.step(dt: dt) }
+        #expect(shade(stage, hub: true) > 0.1)
+        for _ in 0..<240 { stage.step(dt: dt) }
+        #expect(shade(stage, hub: true) == 0)
     }
 
     @Test("a pressed folder darkens and comes back")

@@ -24,6 +24,11 @@ enum RingsChartMotion {
         clamp(massFactor(forBytes: bytes) * 0.78 + clamp(share) * 0.22)
     }
 
+    /// How long a clicked folder stays down before it breaks loose, in seconds.
+    static func catchDuration(mass: Double) -> Double {
+        0.05 + 0.13 * clamp(mass)
+    }
+
     /// Scales transition duration from ~240ms for small MB items up to ~720ms for heavy multi-GB wedges.
     static func weightedDuration(forBytes bytes: Int64, share: Double = 1.0) -> Double {
         minDuration + (maxDuration - minDuration) * weight(bytes: bytes, share: share)

@@ -165,12 +165,12 @@ struct RingsChartView: View {
                         )
                     }
                     .allowsHitTesting(false)
-                    if !frame.isDrilling {
+                    if !frame.isDrilling || frame.isHeld {
                         HoverCanvasLayer(
                             frame: frame,
                             path: hoveredPath ?? highlightedPath,
                             location: hoverLocation,
-                            showTooltip: hoveredPath != nil && activeGestureOwner == .none,
+                            showTooltip: hoveredPath != nil && activeGestureOwner == .none && !frame.isDrilling,
                             lift: hoveredPath != nil ? frame.hoverLift : 1,
                             highContrast: contrast == .increased,
                             isDark: colorScheme == .dark
@@ -203,6 +203,9 @@ struct RingsChartView: View {
             switch event {
             case .crossings(let crossings):
                 processCrossings(crossings, at: monotonicNow, reduceMotion: A11y.reduceMotion)
+            case .brokeLoose(let mass, let direction):
+                clearHover()
+                triggerFolderGravity(mass: mass, direction: direction)
             case .landed(let mass, let direction):
                 if mass >= 0.45 { triggerFolderLockSettle(mass: mass, direction: direction) }
             case .changedFolder:
@@ -226,7 +229,7 @@ struct RingsChartView: View {
             let point = CGPoint(x: location.x / scale, y: location.y / scale)
             hoverLocation = point
             guard !stage.isDrilling else {
-                clearHover()
+                if !stage.isHeld { clearHover() }
                 return
             }
             updateHoverFromCurrentRotation()
@@ -250,9 +253,13 @@ struct RingsChartView: View {
             let isDoubleClick = (NSApp.currentEvent?.clickCount ?? 1) > 1
             if isDoubleClick && lastTapOpenedFolder { return }
             lastTapOpenedFolder = false
+            stage.clickPress()
+            wake()
             onSelectCenter()
         } else if segment.kind == .directory {
             lastTapOpenedFolder = true
+            stage.clickPress()
+            wake()
             onSelectDirectory(segment.path)
         }
     }
@@ -405,7 +412,7 @@ struct RingsChartView: View {
         case .leftMouseDown:
             if let windowNumber, event.windowNumber != windowNumber { return }
             guard isPointerInside, !A11y.reduceMotion else { return }
-            stage.pressFolder(at: hoverLocation)
+            if let mass = stage.pressFolder(at: hoverLocation) { triggerPressTick(mass: mass) }
             wake()
         case .leftMouseDragged:
             guard hypot(event.deltaX, event.deltaY) > 2 else { return }
@@ -570,9 +577,7 @@ struct RingsChartView: View {
     private func show(side: CGFloat) {
         guard side > 0 else { return }
         resize(to: side)
-        let wasDrilling = stage.isDrilling
         let previousPath = stage.folderPath
-        let previousSize = layout?.segments.first?.size ?? 0
         stage.show(root, freeBytes: freeBytes, isLive: isLive, animated: !A11y.reduceMotion)
         layout = stage.settledLayout
 
@@ -580,16 +585,9 @@ struct RingsChartView: View {
             trackpadIdleTask?.cancel()
             activeGestureOwner = .none
             suppressingNativeMomentum = false
-            clearHover()
+            if !stage.isHeld { clearHover() }
         }
-        if stage.isDrilling, !wasDrilling || previousPath != stage.folderPath {
-            // Both ways, the folder that moves is the smaller of the two.
-            let size = min(previousSize, root.size)
-            let isOpening = root.size <= previousSize
-            triggerFolderGravity(
-                mass: RingsChartMotion.massFactor(forBytes: size), direction: isOpening ? 1 : -1
-            )
-        } else if previousPath != stage.folderPath, let highlightedPath {
+        if !stage.isDrilling, previousPath != stage.folderPath, let highlightedPath {
             spinToHighlight(path: highlightedPath)
         }
         wake()
@@ -602,7 +600,18 @@ struct RingsChartView: View {
         wake()
     }
 
-    /// Fires immediate mass-weighted haptic, brass tumbler sound, and pawl kick when entering or leaving a folder.
+    /// A light tick as a folder goes down. The weight comes with the clunk when it breaks loose.
+    private func triggerPressTick(mass: Double) {
+        let tick = RingsChartLayout.SeamDetent(
+            targetRotation: 0, boundaryAngle: 0, positiveMass: mass, negativeMass: mass, wellRadius: 0.065
+        )
+        let crossing = DialFlywheel.SeamCrossing(
+            seam: tick, direction: 1, enteringMass: 0.12 + 0.2 * mass, speed: 1.2
+        )
+        feedbackController.handle(crossings: [crossing], at: monotonicNow, soundEnabled: dialSoundEnabled)
+    }
+
+    /// Fires mass-weighted haptic, brass tumbler sound, and pawl kick when a folder breaks loose either way.
     private func triggerFolderGravity(mass: Double, direction: Double) {
         let now = monotonicNow
         let syntheticSeam = RingsChartLayout.SeamDetent(
@@ -715,8 +724,14 @@ private struct HoverCanvasLayer: View {
             guard let path, var item = frame.items.first(where: { $0.segment.path == path }) else { return }
             let segment = item.segment
             item.segment = RingsChartMotion.rotated(segment, by: frame.rotation)
+            var highlight = RingsChartMotion.easeOutCubic(lift)
+            if item.hub == .disc {
+                // The hub is either lit or not, so it fades over the one beneath it.
+                item.opacity *= highlight
+                highlight = 1
+            }
             DialDrawing.draw(
-                item, layout: frame.layout, highlight: RingsChartMotion.easeOutCubic(lift),
+                item, layout: frame.layout, highlight: highlight,
                 highContrast: highContrast, isDark: isDark,
                 rimGlow: lift * 0.55, in: &context
             )

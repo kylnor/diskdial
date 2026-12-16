@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct ExplainButton: View {
+    nonisolated static let side: CGFloat = 24
+
     let item: ExplainedItem
     @Environment(\.explanationSource) private var source
     @State private var isPresented = false
@@ -8,7 +10,7 @@ struct ExplainButton: View {
     var body: some View {
         Button { isPresented = true } label: {
             Image(systemName: "questionmark.circle")
-                .frame(width: 24, height: 24)
+                .frame(width: Self.side, height: Self.side)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)

@@ -198,6 +198,9 @@ enum DialDrawing {
                 endRadius: segment.outerRadius * 1.45
             )
             context.fill(disk, with: domeShading)
+            if item.shade > 0 {
+                context.fill(disk, with: .color(.black.opacity(item.shade)))
+            }
             context.stroke(disk, with: .color(seamColor), lineWidth: borderWidth)
 
             // Recessed inner bevel ring under fixed directional light.

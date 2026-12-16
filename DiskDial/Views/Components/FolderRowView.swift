@@ -23,6 +23,8 @@ enum FileColumns {
         return min(scale.scaled(kind), max(scale.scaled(kindMin), widest.rounded(.up) + 4))
     }
     static let inset: CGFloat = 8
+    /// Room after the last column for the "?" button. Rows without one keep it free, and so does the header.
+    static let explain: CGFloat = ExplainButton.side + inset
     static let rowHeight: CGFloat = 28
 }
 
@@ -125,10 +127,14 @@ struct FolderRowView: View {
                     collector.flagDraggedProtected(draggedProtectedReason)
                 } onEnd: { _ in collector.flagDraggedProtected(nil) }
             }
-            if !isSynthetic {
-                ExplainButton(item: ExplainedItem(item))
-                    .padding(.trailing, FileColumns.inset)
+            Group {
+                if isSynthetic {
+                    Color.clear.frame(height: 1)
+                } else {
+                    ExplainButton(item: ExplainedItem(item))
+                }
             }
+            .frame(width: FileColumns.explain, alignment: .leading)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("item-row-" + item.name)
