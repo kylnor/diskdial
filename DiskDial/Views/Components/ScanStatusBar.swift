@@ -46,18 +46,19 @@ struct ScanStatusBar<Leading: View>: View {
     private var status: some View {
         if isScanning && phase == .checkingChanges {
             HStack(spacing: 6) {
-                ProgressView()
-                    .controlSize(.mini)
+                IndeterminateSpinner(diameter: 11, lineWidth: 1.5)
                 Text("Checking what changed since the last scan…")
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
         } else if isScanning && phase == .applyingChanges {
             HStack(spacing: 6) {
-                ProgressView(value: Double(stepsCompleted), total: Double(max(stepsTotal, 1)))
-                    .progressViewStyle(.linear)
-                    .controlSize(.small)
-                    .frame(width: 80)
+                LinearCapacityBar(
+                    fraction: Double(stepsCompleted) / Double(max(stepsTotal, 1)),
+                    tint: .accentColor,
+                    height: 4
+                )
+                .frame(width: 80)
                 ViewThatFits(in: .horizontal) {
                     Text("Updating changed folders (\(stepsCompleted) of \(stepsTotal))")
                     Text("\(stepsCompleted) of \(stepsTotal)")
@@ -68,13 +69,14 @@ struct ScanStatusBar<Leading: View>: View {
         } else if isScanning {
             HStack(spacing: 6) {
                 if let progressFraction {
-                    ProgressView(value: progressFraction)
-                        .progressViewStyle(.linear)
-                        .controlSize(.small)
-                        .frame(width: 80)
+                    LinearCapacityBar(
+                        fraction: progressFraction,
+                        tint: .accentColor,
+                        height: 4
+                    )
+                    .frame(width: 80)
                 } else {
-                    ProgressView()
-                        .controlSize(.mini)
+                    IndeterminateSpinner(diameter: 11, lineWidth: 1.5)
                 }
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 6) {

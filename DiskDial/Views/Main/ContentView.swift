@@ -153,11 +153,11 @@ struct ContentView: View {
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
-                    Gauge(value: Double(volume.usedBytes), in: 0...Double(volume.totalBytes)) {
-                        EmptyView()
-                    }
-                    .gaugeStyle(.accessoryLinearCapacity)
-                    .tint(.accentColor)
+                    LinearCapacityBar(
+                        fraction: Double(volume.usedBytes) / Double(volume.totalBytes),
+                        tint: .accentColor,
+                        height: 5
+                    )
                 }
                 .padding(14)
                 .frame(maxWidth: 460)

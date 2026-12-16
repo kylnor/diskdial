@@ -264,8 +264,13 @@ struct DiskAnalysisView: View {
                     EmptyView()
                 }
             } else if analyzer.isScanning {
-                ProgressView("Preparing scan…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 8) {
+                    IndeterminateSpinner(diameter: 18, lineWidth: 2)
+                    Text("Preparing scan…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 emptyStateView
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -414,8 +419,7 @@ struct DiskAnalysisView: View {
                         }
                     )
                 } else if analyzer.isScanning || !analyzer.rootItems.isEmpty {
-                    ProgressView()
-                        .controlSize(.small)
+                    IndeterminateSpinner(diameter: 16, lineWidth: 1.8)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Color.clear
