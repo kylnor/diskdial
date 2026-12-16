@@ -16,6 +16,18 @@ enum ChartPalette {
             return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
         }
 
+        func mixed(with other: RGB, by amount: Double) -> RGB {
+            RGB(
+                red: red + (other.red - red) * amount,
+                green: green + (other.green - green) * amount,
+                blue: blue + (other.blue - blue) * amount
+            )
+        }
+
+        func shaded(by amount: Double) -> RGB {
+            RGB(red: red * (1 - amount), green: green * (1 - amount), blue: blue * (1 - amount))
+        }
+
         var prefersDarkLabel: Bool {
             let l = relativeLuminance
             return (l + 0.05) / 0.05 >= 1.05 / (l + 0.05)
@@ -44,6 +56,18 @@ enum ChartPalette {
                 ? NSColor(white: highlighted ? 0.34 : 0.27, alpha: 1)
                 : NSColor(red: rgb.red, green: rgb.green, blue: rgb.blue, alpha: 1)
         })
+    }
+
+    /// The flat hub color behind `centerColor`, for wedges that turn into a hub.
+    static func hub(isDark: Bool) -> RGB {
+        isDark ? RGB(red: 0.27, green: 0.27, blue: 0.27) : level
+    }
+
+    static func fill(for segment: RingsChartLayout.Segment, highlighted: Bool = false) -> RGB {
+        if segment.path == FreeSpaceInfo.sentinelPath {
+            return highlighted ? freeSpaceHighlighted : freeSpace
+        }
+        return fill(position: segment.colorPosition, depth: segment.depth, highlighted: highlighted)
     }
 
     private static let bandWidth = 100.0 / 3.0

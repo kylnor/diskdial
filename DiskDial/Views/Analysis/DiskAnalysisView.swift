@@ -406,6 +406,7 @@ struct DiskAnalysisView: View {
                         root: chartRoot,
                         freeBytes: chartFreeBytes,
                         highlightedPath: dialHighlightPath,
+                        isLive: analyzer.isScanning,
                         onSelectDirectory: { navigateLeavingSearch(to: $0) },
                         onSelectCenter: {
                             if chartRoot.path != currentPath {

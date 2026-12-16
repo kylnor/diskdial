@@ -156,6 +156,8 @@ enum TumblerSoundEngine {
 
 @MainActor
 protocol TumblerAudioSink: AnyObject {
+    /// Gets ready for a click that is likely to come.
+    func prepare()
     func playClick(mass: Double, speed: Double)
     func stop()
     func resetFailureState()
@@ -165,6 +167,8 @@ protocol TumblerAudioSink: AnyObject {
 final class NoopTumblerAudioSink: TumblerAudioSink {
     private(set) var playedClicks: [(mass: Double, speed: Double)] = []
     private(set) var stopCount = 0
+
+    func prepare() {}
 
     func playClick(mass: Double, speed: Double) {
         playedClicks.append((mass: mass, speed: speed))
@@ -177,55 +181,109 @@ final class NoopTumblerAudioSink: TumblerAudioSink {
     func resetFailureState() {}
 }
 
-/// Lazily initialized AVAudioEngine sink that fails silently on headless/unavailable audio output
-/// and never starts inside XCTest hosts.
+/// Plays clicks without ever holding up a frame: starting the audio hardware can take longer than
+/// several frames, so all of it happens on its own queue. Never starts inside XCTest hosts.
 @MainActor
 final class AVTumblerAudioSink: TumblerAudioSink {
+    private let player = TumblerClickPlayer()
+
+    private static let isRunningTests =
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+            || ProcessInfo.processInfo.environment["SWIFT_TESTING_ENABLED"] != nil
+
+    func prepare() {
+        guard !Self.isRunningTests else { return }
+        player.prepare()
+    }
+
+    func playClick(mass: Double, speed: Double) {
+        guard !Self.isRunningTests else { return }
+        player.play(mass: mass, speed: speed)
+    }
+
+    func stop() {
+        player.stop()
+    }
+
+    func resetFailureState() {
+        player.resetFailureState()
+    }
+}
+
+/// Owns the audio engine. Its state is only touched on `queue`, which is what makes it sendable.
+private final class TumblerClickPlayer: @unchecked Sendable {
+    /// A click that would sound later than this after its seam is worse than none.
+    private static let latestStart: Double = 0.09
+    /// A running engine keeps the Mac awake, so it rests when the dial does.
+    private static let idleTime: Double = 6
+
+    private let queue = DispatchQueue(label: "DiskDial.tumbler-click", qos: .userInteractive)
     private var engine: AVAudioEngine?
     private var playerNode: AVAudioPlayerNode?
     private var monoFormat: AVAudioFormat?
     private var hasFailed = false
+    private var idleWork: DispatchWorkItem?
 
-    private static var isRunningTests: Bool {
-        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
-            || ProcessInfo.processInfo.environment["SWIFT_TESTING_ENABLED"] != nil
+    func prepare() {
+        queue.async { [self] in
+            guard !hasFailed, ensureStarted() else { return }
+            restWhenIdle()
+        }
     }
 
-    func playClick(mass: Double, speed: Double) {
-        guard !Self.isRunningTests, !hasFailed else { return }
-        guard ensureStarted(), let playerNode, let monoFormat else { return }
+    func play(mass: Double, speed: Double) {
+        let asked = ProcessInfo.processInfo.systemUptime
+        queue.async { [self] in
+            guard !hasFailed, ensureStarted(), let playerNode, let monoFormat else { return }
+            restWhenIdle()
+            guard ProcessInfo.processInfo.systemUptime - asked <= Self.latestStart else { return }
 
-        let samples = TumblerSoundEngine.synthesizeClick(
-            mass: mass,
-            speed: speed,
-            sampleRate: monoFormat.sampleRate
-        )
-        guard !samples.isEmpty,
-              let buffer = AVAudioPCMBuffer(
-                  pcmFormat: monoFormat,
-                  frameCapacity: AVAudioFrameCount(samples.count)
-              ),
-              let channelData = buffer.floatChannelData?[0]
-        else { return }
+            let samples = TumblerSoundEngine.synthesizeClick(
+                mass: mass,
+                speed: speed,
+                sampleRate: monoFormat.sampleRate
+            )
+            guard !samples.isEmpty,
+                  let buffer = AVAudioPCMBuffer(
+                      pcmFormat: monoFormat,
+                      frameCapacity: AVAudioFrameCount(samples.count)
+                  ),
+                  let channelData = buffer.floatChannelData?[0]
+            else { return }
 
-        buffer.frameLength = AVAudioFrameCount(samples.count)
-        samples.withUnsafeBufferPointer { src in
-            guard let base = src.baseAddress else { return }
-            channelData.update(from: base, count: samples.count)
+            buffer.frameLength = AVAudioFrameCount(samples.count)
+            samples.withUnsafeBufferPointer { src in
+                guard let base = src.baseAddress else { return }
+                channelData.update(from: base, count: samples.count)
+            }
+
+            if !playerNode.isPlaying {
+                playerNode.play()
+            }
+            playerNode.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
         }
-
-        if !playerNode.isPlaying {
-            playerNode.play()
-        }
-        playerNode.scheduleBuffer(buffer, at: nil, options: .interrupts, completionHandler: nil)
     }
 
     func stop() {
-        playerNode?.stop()
+        queue.async { [self] in rest() }
     }
 
     func resetFailureState() {
-        hasFailed = false
+        queue.async { [self] in hasFailed = false }
+    }
+
+    private func restWhenIdle() {
+        idleWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.rest() }
+        idleWork = work
+        queue.asyncAfter(deadline: .now() + Self.idleTime, execute: work)
+    }
+
+    private func rest() {
+        idleWork?.cancel()
+        idleWork = nil
+        playerNode?.stop()
+        engine?.pause()
     }
 
     private func ensureStarted() -> Bool {
@@ -291,6 +349,10 @@ final class TumblerFeedbackController {
         if let audioMass = action.audioMass {
             audioSink.playClick(mass: audioMass, speed: action.audioSpeed)
         }
+    }
+
+    func prepare(soundEnabled: Bool) {
+        if soundEnabled { audioSink.prepare() }
     }
 
     func stopAudio() {

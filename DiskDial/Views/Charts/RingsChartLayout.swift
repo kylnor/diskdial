@@ -2,7 +2,9 @@ import CoreGraphics
 import Foundation
 
 enum RingsChartLayout {
-    static let itemMinAngle = 0.03
+    /// Wedges narrower than this are not drawn. They fade in up to `itemFullAngle` so none ever pops.
+    static let itemMinAngle = 0.024
+    static let itemFullAngle = 0.034
     static let continuedEdgeWidth: CGFloat = 2.5
     static let continuedEdgeGap: CGFloat = 3.5
     static let borderWidth: CGFloat = 0.85
@@ -22,6 +24,18 @@ enum RingsChartLayout {
         let innerRadius: CGFloat
         let outerRadius: CGFloat
         let colorPosition: Double
+
+        func placed(
+            startAngle: Double, sweep: Double, innerRadius: CGFloat, outerRadius: CGFloat
+        ) -> Segment {
+            Segment(
+                path: path, name: name, size: size, kind: kind, depth: depth,
+                fractionOfRoot: fractionOfRoot, hasHiddenChildren: hasHiddenChildren,
+                startAngle: startAngle, sweep: sweep,
+                innerRadius: innerRadius, outerRadius: outerRadius,
+                colorPosition: colorPosition
+            )
+        }
     }
 
     struct SeamDetent: Equatable, Sendable {
@@ -127,10 +141,7 @@ enum RingsChartLayout {
 
     static func layout(root: ChartItem, in size: CGSize, freeBytes: Int64? = nil) -> Layout {
         let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        let maxRadius = max(min(size.width, size.height) / 2 - padding, 1)
-        func visibleDepth(_ item: ChartItem) -> Int {
-            max(item.depth, item.children.map(visibleDepth).max() ?? item.depth)
-        }
+        let maxRadius = maxRadius(in: size)
         let thickness = maxRadius / CGFloat(max(visibleDepth(root), 1) + 1)
 
         let free = max(freeBytes ?? 0, 0)
@@ -155,13 +166,31 @@ enum RingsChartLayout {
                 colorPosition: 0
             ))
         }
-        let seamDetents = buildSeamDetents(from: segments)
-        let inertia = computeRotationalInertia(rootSize: root.size, segments: segments)
-        return Layout(
-            center: center, ringThickness: thickness, maxRadius: maxRadius,
-            freeBytes: free > 0 ? free : nil, segments: segments,
-            seamDetents: seamDetents, rotationalInertia: inertia
+        return assemble(
+            segments: segments, rootSize: root.size, freeBytes: free > 0 ? free : nil,
+            center: center, thickness: thickness, maxRadius: maxRadius
         )
+    }
+
+    /// Builds a layout with its seam detents and inertia from segments that are already placed.
+    static func assemble(
+        segments: [Segment], rootSize: Int64, freeBytes: Int64?,
+        center: CGPoint, thickness: CGFloat, maxRadius: CGFloat
+    ) -> Layout {
+        Layout(
+            center: center, ringThickness: thickness, maxRadius: maxRadius,
+            freeBytes: freeBytes, segments: segments,
+            seamDetents: buildSeamDetents(from: segments),
+            rotationalInertia: computeRotationalInertia(rootSize: rootSize, segments: segments)
+        )
+    }
+
+    static func maxRadius(in size: CGSize) -> CGFloat {
+        max(min(size.width, size.height) / 2 - padding, 1)
+    }
+
+    static func visibleDepth(_ item: ChartItem) -> Int {
+        max(item.depth, item.children.map(visibleDepth).max() ?? item.depth)
     }
 
     private static func wedgeMass(for segment: Segment) -> Double {
