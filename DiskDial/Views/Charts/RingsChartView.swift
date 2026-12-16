@@ -65,6 +65,15 @@ struct RingsChartView: View {
         let freeBytes: Int64?
     }
 
+    private var isMorphTransition: Bool {
+        if case .morph = transition { return true }
+        return false
+    }
+
+    private var isNavigationTransitioning: Bool {
+        isTransitioning && !isMorphTransition
+    }
+
     private var isInteractingWithDial: Bool {
         activeGestureOwner != .none || flywheel.isMoving || isSpinning
     }
@@ -170,7 +179,7 @@ struct RingsChartView: View {
             let resolvedReadout = layout?.centerReadout(
                 rotation: activeRotation,
                 isInteracting: isInteractingWithDial,
-                isTransitioning: isTransitioning
+                isTransitioning: isNavigationTransitioning
             )
             ZStack {
                 if let layout, let resolvedReadout {
@@ -208,7 +217,7 @@ struct RingsChartView: View {
         switch phase {
         case .active(let location):
             isPointerInside = true
-            guard !isTransitioning else {
+            guard !isNavigationTransitioning else {
                 if hoveredPath != nil { clearHover() }
                 return
             }
@@ -230,7 +239,7 @@ struct RingsChartView: View {
             suppressNextTap = false
             return
         }
-        guard !isTransitioning else { return }
+        guard !isNavigationTransitioning else { return }
         let point = CGPoint(x: location.x / scale, y: location.y / scale)
         guard let segment = layout?.segment(at: point, rotation: flywheel.visualRotation) else { return }
         if segment.depth == 0 {
@@ -241,7 +250,7 @@ struct RingsChartView: View {
     }
 
     private func fileDragPayload(at location: CGPoint, scale: CGFloat) -> [CollectedFile] {
-        guard !isTransitioning, activeGestureOwner == .none else { return [] }
+        guard !isNavigationTransitioning, activeGestureOwner == .none else { return [] }
         let point = CGPoint(x: location.x / scale, y: location.y / scale)
         if layout?.isInBezelRing(point) == true { return [] }
         return draggableSegment(at: point).map { [collectedFile(for: $0)] } ?? []
@@ -311,7 +320,7 @@ struct RingsChartView: View {
     }
 
     private func handleBezelDragChanged(_ value: DragGesture.Value, scale: CGFloat) {
-        guard !isTransitioning, let layout, scale > 0 else { return }
+        guard !isNavigationTransitioning, let layout, scale > 0 else { return }
         let startPoint = CGPoint(x: value.startLocation.x / scale, y: value.startLocation.y / scale)
         if activeGestureOwner == .none {
             guard layout.isInBezelRing(startPoint) else { return }
@@ -350,7 +359,7 @@ struct RingsChartView: View {
     }
 
     private func handleRotateChanged(_ radians: Double) {
-        guard !isTransitioning else { return }
+        guard !isNavigationTransitioning else { return }
         guard activeGestureOwner == .none || activeGestureOwner == .rotate else { return }
         let now = monotonicNow
         if activeGestureOwner == .none {
@@ -400,7 +409,7 @@ struct RingsChartView: View {
                 trackpadIdleTask?.cancel()
                 let velocity = velocityTracker.releaseVelocity(at: now)
                 activeGestureOwner = .none
-                if !isTransitioning {
+                if !isNavigationTransitioning {
                     suppressingNativeMomentum = true
                     releaseFlywheelCoast(velocity: velocity)
                 } else {
@@ -422,7 +431,7 @@ struct RingsChartView: View {
             }
         }
 
-        guard isPointerInside, !isTransitioning else { return event }
+        guard isPointerInside, !isNavigationTransitioning else { return event }
 
         // Let horizontal two-finger back/forward swipe pass through untouched.
         guard abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX),
@@ -683,6 +692,25 @@ struct RingsChartView: View {
     private func relayout(side: CGFloat, animate: Bool) {
         guard side > 0 else { return }
         let previousLayout = layout
+        // Capture current live mid-morph geometry so back-to-back scan snapshots never snap backward.
+        let effectivePrevious: RingsChartLayout.Layout?
+        if case .morph(let morphStart, _) = transition,
+           let previousLayout,
+           isTransitioning,
+           let startDate = transitionStartDate {
+            let currentProgress = RingsChartMotion.progress(
+                elapsed: Date().timeIntervalSince(startDate),
+                duration: transition.duration
+            )
+            effectivePrevious = RingsChartMotion.morphSnapshotLayout(
+                from: morphStart,
+                to: previousLayout,
+                progress: currentProgress
+            )
+        } else {
+            effectivePrevious = previousLayout
+        }
+
         layoutSide = side
         let nextLayout = RingsChartLayout.layout(
             root: root, in: CGSize(width: side, height: side), freeBytes: freeBytes
@@ -698,7 +726,6 @@ struct RingsChartView: View {
             suppressingNativeMomentum = false
             flywheel.resetToCanonical(inertia: nextLayout.rotationalInertia)
             pawl.reset()
-            feedbackController.stopAudio()
             stopPhysicsDriverIfIdle()
         } else {
             flywheel.configure(inertia: nextLayout.rotationalInertia)
@@ -716,21 +743,55 @@ struct RingsChartView: View {
         }
 
         let kind = RingsChartMotion.classifyTransition(
-            from: previousLayout, to: nextLayout, previousRotation: startRotation
+            from: effectivePrevious, to: nextLayout, previousRotation: startRotation
         )
         guard kind != .none else { return }
 
         transitionTask?.cancel()
-        cancelProgrammaticSpin()
-        clearHover()
-        flywheel.resetToCanonical(inertia: nextLayout.rotationalInertia)
-        pawl.reset()
+        if case .morph = kind {
+            // Live scan morph: keep current dial rotation & interaction responsive without resetting.
+        } else {
+            cancelProgrammaticSpin()
+            clearHover()
+            flywheel.resetToCanonical(inertia: nextLayout.rotationalInertia)
+            pawl.reset()
+        }
+
+        // Feel the folder's gravity on drill-in and reverse unwind on drill-out.
+        var settleFeedbackMass: Double?
+        var settleFeedbackDirection: Double = 1.0
+        switch kind {
+        case .drillIn(_, let anchor, _, let mass, _):
+            triggerFolderGravity(size: anchor.size, mass: mass, direction: 1.0)
+            if mass >= 0.45 {
+                settleFeedbackMass = mass
+                settleFeedbackDirection = 1.0
+            }
+        case .drillOut(_, let targetAnchor, _, let mass, _):
+            triggerFolderGravity(size: targetAnchor.size, mass: mass, direction: -1.0)
+            if mass >= 0.45 {
+                settleFeedbackMass = mass
+                settleFeedbackDirection = -1.0
+            }
+        case .none, .centerBloom, .morph:
+            break
+        }
+
         transition = kind
         transitionStartDate = Date()
         isTransitioning = true
         let duration = kind.duration
         transitionTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(duration + 0.03))
+            if let heavyMass = settleFeedbackMass {
+                let lockDelay = duration * 0.90
+                try? await Task.sleep(for: .seconds(lockDelay))
+                guard !Task.isCancelled else { return }
+                self.triggerFolderLockSettle(mass: heavyMass, direction: settleFeedbackDirection)
+                let remaining = max(duration + 0.03 - lockDelay, 0.02)
+                try? await Task.sleep(for: .seconds(remaining))
+            } else {
+                try? await Task.sleep(for: .seconds(duration + 0.03))
+            }
             guard !Task.isCancelled else { return }
             isTransitioning = false
             transition = .none
@@ -739,6 +800,49 @@ struct RingsChartView: View {
                 self.spinToHighlight(path: highlightedPath)
             }
         }
+    }
+
+    /// Fires immediate mass-weighted haptic, brass tumbler sound, and pawl kick when entering or leaving a folder.
+    private func triggerFolderGravity(size: Int64, mass: Double, direction: Double) {
+        let now = monotonicNow
+        let syntheticSeam = RingsChartLayout.SeamDetent(
+            targetRotation: 0,
+            boundaryAngle: 0,
+            positiveMass: mass,
+            negativeMass: mass,
+            wellRadius: 0.065
+        )
+        let speed = 2.0 + 4.5 * mass
+        let crossing = DialFlywheel.SeamCrossing(
+            seam: syntheticSeam,
+            direction: direction,
+            enteringMass: mass,
+            speed: speed
+        )
+        pawl.trigger(direction: direction, mass: mass, speed: speed, reduceMotion: A11y.reduceMotion)
+        if pawl.isActive {
+            ensurePhysicsDriverRunning()
+        }
+        feedbackController.handle(crossings: [crossing], at: now, soundEnabled: dialSoundEnabled)
+    }
+
+    /// Subtle dead-stop mechanical lock click when a heavy multi-GB folder finishes winding open or unwinding closed.
+    private func triggerFolderLockSettle(mass: Double, direction: Double) {
+        let now = monotonicNow
+        let syntheticSeam = RingsChartLayout.SeamDetent(
+            targetRotation: 0,
+            boundaryAngle: 0,
+            positiveMass: mass,
+            negativeMass: mass,
+            wellRadius: 0.065
+        )
+        let crossing = DialFlywheel.SeamCrossing(
+            seam: syntheticSeam,
+            direction: direction,
+            enteringMass: max(mass * 0.75, 0.35),
+            speed: 1.6
+        )
+        feedbackController.handle(crossings: [crossing], at: now, soundEnabled: dialSoundEnabled)
     }
 
     private var chartAccessibilityLabel: String {
@@ -810,11 +914,23 @@ private struct ChartCanvasLayer: View {
     let highContrast: Bool
     let isDark: Bool
 
+    private var bezelRotation: Double {
+        guard progress < 0.9999 else { return rotation }
+        switch transition {
+        case .drillIn(_, _, _, let mass, _):
+            return rotation + RingsChartMotion.transitionTwist(progress: progress, mass: mass, direction: 1.0)
+        case .drillOut(_, _, _, let mass, _):
+            return rotation + RingsChartMotion.transitionTwist(progress: progress, mass: mass, direction: -1.0)
+        case .none, .centerBloom, .morph:
+            return rotation
+        }
+    }
+
     var body: some View {
         Canvas { context, _ in
             ChartDrawing.drawMachinedBezel(
                 layout: layout,
-                rotation: rotation,
+                rotation: bezelRotation,
                 pawlAngle: pawlAngle,
                 highContrast: highContrast,
                 isDark: isDark,
@@ -852,9 +968,18 @@ private struct ChartCanvasLayer: View {
                     drawAnimated(frame, layout: layout, rotation: rotation, in: &context)
                 }
 
+            case .morph(let previous, _):
+                let frames = RingsChartMotion.morphFrames(from: previous, to: layout, progress: progress)
+                for frame in frames {
+                    let readout: RingsChartLayout.CenterReadout? = frame.segment.depth == 0
+                        ? .root(name: frame.segment.name, size: frame.segment.size, freeBytes: layout.freeBytes)
+                        : nil
+                    drawAnimated(frame, layout: layout, rotation: rotation, readoutOverride: readout, in: &context)
+                }
+
             case .drillIn(let previous, let anchor, let previousRotation, let mass, _):
                 for segment in previous.segments {
-                    if let frame = RingsChartMotion.drillInOutgoing(segment, anchorPath: anchor.path, progress: progress) {
+                    if let frame = RingsChartMotion.drillInOutgoing(segment, anchorPath: anchor.path, progress: progress, mass: mass) {
                         drawAnimated(frame, layout: previous, rotation: previousRotation, in: &context)
                     }
                 }
@@ -865,7 +990,12 @@ private struct ChartCanvasLayer: View {
 
             case .drillOut(let previous, let targetAnchor, let previousRotation, let mass, _):
                 for segment in layout.segments {
-                    let frame = RingsChartMotion.drillOutIncoming(segment, progress: progress, mass: mass)
+                    let frame = RingsChartMotion.drillOutIncoming(
+                        segment,
+                        progress: progress,
+                        mass: mass,
+                        targetAnchorPath: targetAnchor.path
+                    )
                     drawAnimated(frame, layout: layout, rotation: rotation, in: &context)
                 }
                 for segment in previous.segments {
@@ -882,6 +1012,7 @@ private struct ChartCanvasLayer: View {
         _ frame: RingsChartMotion.AnimatedSegment,
         layout: RingsChartLayout.Layout,
         rotation: Double,
+        readoutOverride: RingsChartLayout.CenterReadout? = nil,
         in context: inout GraphicsContext
     ) {
         guard frame.opacity > 0.005 else { return }
@@ -892,7 +1023,7 @@ private struct ChartCanvasLayer: View {
             rotated, layout: layout, highlighted: false,
             highContrast: highContrast, isDark: isDark,
             labelOpacity: frame.labelOpacity,
-            centerReadout: centerReadout,
+            centerReadout: readoutOverride ?? centerReadout,
             in: &layer
         )
     }
