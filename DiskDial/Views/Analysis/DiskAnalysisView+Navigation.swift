@@ -227,8 +227,11 @@ extension DiskAnalysisView {
             return
         }
 
+        let wasSelected = selectable && selectedPaths == [item.path]
         selectedPaths = selectable ? [item.path] : []
         selectionAnchor = item.path
+        // Going back leaves a folder marked but closed, so a click on it still has to open it.
+        if wasSelected { previewSelection() }
     }
 
     func openRow(_ item: FolderItem) {

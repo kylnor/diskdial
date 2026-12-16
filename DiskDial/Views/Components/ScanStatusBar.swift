@@ -29,7 +29,7 @@ struct ScanStatusBar<Leading: View>: View {
             Divider()
             HStack(spacing: 8) {
                 leading
-                    .layoutPriority(1)
+                    .padding(.leading, 14)
                 Spacer(minLength: 0)
                 status
                     .accessibilityElement(children: .combine)
@@ -37,7 +37,9 @@ struct ScanStatusBar<Leading: View>: View {
                     .lineLimit(1)
                     .frame(minWidth: isScanning ? 190 : nil, alignment: .trailing)
                     .padding(.trailing, 14)
+                    .layoutPriority(isScanning ? 0 : 1)
             }
+            .frame(height: ItemExplanationStrip.height + 6)
         }
         .background(.bar)
     }

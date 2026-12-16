@@ -21,19 +21,20 @@ struct ExplainButton: View {
     }
 }
 
+/// One line about the selected item. Its height never changes, so nothing around it moves.
 struct ItemExplanationStrip: View {
+    static let height: CGFloat = 24
+
     let item: ExplainedItem
     var body: some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(item.name).font(.headline).lineLimit(1).truncationMode(.middle)
-                Text(ByteFormatter.formatFileSize(item.allocatedSize))
-                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 4)
+        HStack(spacing: 8) {
+            Text(item.name).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
+            Text(ByteFormatter.formatFileSize(item.allocatedSize))
+                .monospacedDigit().foregroundStyle(.secondary).fixedSize()
             ExplainButton(item: item)
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .font(.callout)
+        .frame(height: Self.height)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("selectedItemExplanationStrip")
     }
