@@ -5,6 +5,7 @@ struct SettingsView: View {
     @State private var isCheckingAccess = false
     @AppStorage("fda_show_prompt_at_startup") private var showPromptAtStartup = false
     @AppStorage(FreeSpaceInfo.defaultsKey) private var showFreeSpace = true
+    @AppStorage(TumblerSoundEngine.defaultsKey) private var dialSoundEnabled = TumblerSoundEngine.defaultEnabled
     @State private var keyBindings = KeyBindingStore.shared
     @State private var language = AppLanguage.current
 
@@ -74,6 +75,16 @@ struct SettingsView: View {
                         Text("Show free space on the chart")
 
                         Text("Adds a gray wedge for unused space when viewing the whole disk. Turn off on large, mostly empty drives so scanned folders fill the chart.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                Toggle(isOn: $dialSoundEnabled) {
+                    VStack(alignment: .leading) {
+                        Text("Machined dial tumbler sound")
+
+                        Text("Plays a subtle, mass-weighted mechanical click as wedges cross the 12 o'clock index pointer.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }

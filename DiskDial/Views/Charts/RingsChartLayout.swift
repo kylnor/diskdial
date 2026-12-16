@@ -24,12 +24,38 @@ enum RingsChartLayout {
         let colorPosition: Double
     }
 
+    struct SeamDetent: Equatable, Sendable {
+        /// Dial rotation angle in `[0, 2π)` at which this depth-1 seam sits directly under 12 o'clock.
+        let targetRotation: Double
+        /// Unrotated layout boundary angle in `[0, 2π)`.
+        let boundaryAngle: Double
+        /// Mass factor (`0...1`) of the wedge entering 12 o'clock when rotation increases (clockwise).
+        let positiveMass: Double
+        /// Mass factor (`0...1`) of the wedge entering 12 o'clock when rotation decreases (counter-clockwise).
+        let negativeMass: Double
+        /// Effective angular radius of the mechanical detent well around `targetRotation`.
+        let wellRadius: Double
+
+        var maxMass: Double { max(positiveMass, negativeMass) }
+
+        func enteringMass(forDirection direction: Double) -> Double {
+            direction >= 0 ? positiveMass : negativeMass
+        }
+    }
+
+    enum CenterReadout: Equatable, Sendable {
+        case root(name: String, size: Int64, freeBytes: Int64?)
+        case indexed(name: String, size: Int64, shareFraction: Double, isFreeSpace: Bool)
+    }
+
     struct Layout: Equatable {
         let center: CGPoint
         let ringThickness: CGFloat
         let maxRadius: CGFloat
         let freeBytes: Int64?
         let segments: [Segment]
+        let seamDetents: [SeamDetent]
+        let rotationalInertia: Double
 
         func segment(at point: CGPoint, rotation: Double = 0) -> Segment? {
             let dx = point.x - center.x
@@ -47,6 +73,12 @@ enum RingsChartLayout {
             }
         }
 
+        /// True when `point` falls inside the outer machined bezel grip ring (outside all wedges).
+        func isInBezelRing(_ point: CGPoint) -> Bool {
+            let radius = hypot(point.x - center.x, point.y - center.y)
+            return radius >= maxRadius + 5 && radius <= maxRadius + 22
+        }
+
         /// Returns the depth-1 wedge currently aligned beneath the 12 o'clock index pointer.
         func topSegment(forRotation rotation: Double) -> Segment? {
             let unrotatedTop = RingsChartLayout.normalizedAngle(RingsChartLayout.topIndexAngle - rotation)
@@ -55,6 +87,35 @@ enum RingsChartLayout {
                     && unrotatedTop >= segment.startAngle
                     && unrotatedTop < segment.startAngle + segment.sweep
             }
+        }
+
+        /// Resolves what the machined center hub displays: root summary at canonical rest or navigation,
+        /// or the live depth-1 wedge indexed under the 12 o'clock pawl while spinning or settled off-canonical.
+        func centerReadout(
+            rotation: Double,
+            isInteracting: Bool,
+            isTransitioning: Bool
+        ) -> CenterReadout {
+            guard let rootSegment = segments.first else {
+                return .root(name: "", size: 0, freeBytes: freeBytes)
+            }
+            if isTransitioning {
+                return .root(name: rootSegment.name, size: rootSegment.size, freeBytes: freeBytes)
+            }
+            let canonicalDistance = abs(RingsChartMotion.shortestAngleDelta(from: 0, to: rotation))
+            if !isInteracting && canonicalDistance < 0.015 {
+                return .root(name: rootSegment.name, size: rootSegment.size, freeBytes: freeBytes)
+            }
+            guard let indexed = topSegment(forRotation: rotation) else {
+                return .root(name: rootSegment.name, size: rootSegment.size, freeBytes: freeBytes)
+            }
+            let share = min(max(indexed.sweep / (2.0 * .pi), 0), 1)
+            return .indexed(
+                name: indexed.name,
+                size: indexed.size,
+                shareFraction: share,
+                isFreeSpace: indexed.path == FreeSpaceInfo.sentinelPath
+            )
         }
     }
 
@@ -94,10 +155,105 @@ enum RingsChartLayout {
                 colorPosition: 0
             ))
         }
+        let seamDetents = buildSeamDetents(from: segments)
+        let inertia = computeRotationalInertia(rootSize: root.size, segments: segments)
         return Layout(
             center: center, ringThickness: thickness, maxRadius: maxRadius,
-            freeBytes: free > 0 ? free : nil, segments: segments
+            freeBytes: free > 0 ? free : nil, segments: segments,
+            seamDetents: seamDetents, rotationalInertia: inertia
         )
+    }
+
+    private static func wedgeMass(for segment: Segment) -> Double {
+        // Free space feels light as air; occupied data carries real byte mass.
+        if segment.path == FreeSpaceInfo.sentinelPath || segment.kind == .synthetic {
+            return 0.08
+        }
+        return RingsChartMotion.massFactor(forBytes: segment.size)
+    }
+
+    private static func computeRotationalInertia(rootSize: Int64, segments: [Segment]) -> Double {
+        let rootMass = RingsChartMotion.massFactor(forBytes: rootSize)
+        let twoPi = 2.0 * .pi
+        var weightedSum = 0.0
+        for segment in segments where segment.depth == 1 && segment.kind != .synthetic {
+            let share = RingsChartMotion.clamp(segment.sweep / twoPi)
+            weightedSum += share * wedgeMass(for: segment)
+        }
+        return 0.65 + 0.85 * rootMass + 0.50 * weightedSum
+    }
+
+    private static func buildSeamDetents(from segments: [Segment]) -> [SeamDetent] {
+        let depthOne = segments.filter { $0.depth == 1 && $0.sweep > 1e-6 }
+        guard !depthOne.isEmpty else { return [] }
+
+        var uniqueBoundaries: [Double] = []
+        func insertBoundary(_ raw: Double) {
+            let norm = normalizedAngle(raw)
+            let exists = uniqueBoundaries.contains {
+                abs(RingsChartMotion.shortestAngleDelta(from: $0, to: norm)) < 1e-4
+            }
+            if !exists {
+                uniqueBoundaries.append(norm)
+            }
+        }
+
+        for segment in depthOne {
+            insertBoundary(segment.startAngle)
+            insertBoundary(segment.startAngle + segment.sweep)
+        }
+
+        func massAt(unrotatedAngle: Double) -> Double {
+            let a = normalizedAngle(unrotatedAngle)
+            guard let seg = depthOne.first(where: { a >= $0.startAngle && a < $0.startAngle + $0.sweep }) else {
+                return 0.0
+            }
+            return wedgeMass(for: seg)
+        }
+
+        struct RawSeam {
+            let targetRotation: Double
+            let boundaryAngle: Double
+            let positiveMass: Double
+            let negativeMass: Double
+        }
+
+        var rawSeams = uniqueBoundaries.map { boundary -> RawSeam in
+            let target = normalizedAngle(topIndexAngle - boundary)
+            // Rotation +Δθ moves unrotatedTop downward across `boundary`; -Δθ moves it upward.
+            let posMass = massAt(unrotatedAngle: boundary - 1e-4)
+            let negMass = massAt(unrotatedAngle: boundary + 1e-4)
+            return RawSeam(
+                targetRotation: target,
+                boundaryAngle: boundary,
+                positiveMass: posMass,
+                negativeMass: negMass
+            )
+        }
+        rawSeams.sort { $0.targetRotation < $1.targetRotation }
+
+        let twoPi = 2.0 * .pi
+        let count = rawSeams.count
+        return rawSeams.enumerated().map { index, seam in
+            let nearestSpacing: Double
+            if count <= 1 {
+                nearestSpacing = twoPi
+            } else {
+                let prev = rawSeams[(index - 1 + count) % count].targetRotation
+                let next = rawSeams[(index + 1) % count].targetRotation
+                let gapPrev = normalizedAngle(seam.targetRotation - prev)
+                let gapNext = normalizedAngle(next - seam.targetRotation)
+                nearestSpacing = min(gapPrev, gapNext)
+            }
+            let wellRadius = min(0.065, 0.45 * nearestSpacing)
+            return SeamDetent(
+                targetRotation: seam.targetRotation,
+                boundaryAngle: seam.boundaryAngle,
+                positiveMass: seam.positiveMass,
+                negativeMass: seam.negativeMass,
+                wellRadius: wellRadius
+            )
+        }
     }
 
     private static func appendSegments(

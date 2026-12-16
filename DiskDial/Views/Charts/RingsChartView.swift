@@ -12,6 +12,7 @@ struct RingsChartView: View {
     @Environment(Collector.self) private var collector
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.colorScheme) private var colorScheme
+    @AppStorage(TumblerSoundEngine.defaultsKey) private var dialSoundEnabled = TumblerSoundEngine.defaultEnabled
 
     @State private var layout: RingsChartLayout.Layout?
     @State private var transition: RingsChartMotion.TransitionKind = .none
@@ -19,26 +20,32 @@ struct RingsChartView: View {
     @State private var isTransitioning = false
     @State private var transitionTask: Task<Void, Never>?
 
-    @State private var dialRotation: Double = 0
-    @State private var lastTopSegmentPath: String?
-    @State private var gestureBaseRotation: Double?
+    // Authoritative safe-tumbler flywheel, mechanical pawl, and feedback pipeline.
+    @State private var flywheel = DialFlywheel()
+    @State private var pawl = DialPawl()
+    @State private var velocityTracker = AngularVelocityTracker()
+    @State private var feedbackController = TumblerFeedbackController()
+    @State private var physicsTask: Task<Void, Never>?
+    @State private var lastPhysicsTime: Double = 0
 
-    // Analytic programmatic spin (e.g. aligning a Safe-to-Clear item to 12 o'clock)
-    @State private var spinFromRotation: Double = 0
-    @State private var spinToRotation: Double = 0
-    @State private var spinStartDate: Date?
-    @State private var spinDuration: Double = 0
-    @State private var spinMass: Double = 0.5
+    private enum GestureOwner {
+        case none
+        case bezelDrag
+        case rotate
+        case trackpadScroll
+    }
+
+    @State private var activeGestureOwner: GestureOwner = .none
+    @State private var bezelLastAngle: Double?
+    @State private var lastRotateRadians: Double?
+    @State private var lastDirectInputTime: Double = 0
+    @State private var suppressingNativeMomentum = false
+    @State private var suppressNextTap = false
+    @State private var trackpadIdleTask: Task<Void, Never>?
+
+    // Programmatic midpoint spin (e.g. aligning a Safe-to-Clear item to 12 o'clock).
     @State private var isSpinning = false
     @State private var spinTask: Task<Void, Never>?
-
-    // Analytic inertial coast for non-precise mouse wheel clicks
-    @State private var coastStartRotation: Double = 0
-    @State private var coastVelocity: Double = 0
-    @State private var coastStartDate: Date?
-    @State private var coastMass: Double = 0.5
-    @State private var isCoasting = false
-    @State private var coastTask: Task<Void, Never>?
 
     @State private var isPointerInside = false
     @State private var scrollMonitor: Any?
@@ -58,105 +65,62 @@ struct RingsChartView: View {
         let freeBytes: Int64?
     }
 
+    private var isInteractingWithDial: Bool {
+        activeGestureOwner != .none || flywheel.isMoving || isSpinning
+    }
+
     private var isTimelineActive: Bool {
-        isTransitioning || isHoverAnimating || isSpinning || isCoasting
+        isTransitioning || isHoverAnimating || isSpinning || flywheel.isMoving || pawl.isActive
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let side = min(geometry.size.width, geometry.size.height).rounded(.down)
-            let renderSide = layoutSide > 0 ? layoutSide : side
-            let scale = renderSide > 0 ? side / renderSide : 1
-            TimelineView(.animation(paused: !isTimelineActive)) { timeline in
-                let now = timeline.date
-                let progress = currentTransitionProgress(at: now)
-                let liftProgress = currentHoverLiftProgress(at: now)
-                let activeRotation = currentRotation(at: now)
-                let activeHighlight = hoveredPath ?? highlightedPath
-                let activeLift = hoveredPath != nil ? liftProgress : (highlightedPath != nil ? 1.0 : 0.0)
-                ZStack {
-                    if let layout {
-                        ChartCanvasLayer(
-                            layout: layout,
-                            transition: transition,
-                            progress: progress,
-                            rotation: activeRotation,
-                            highContrast: contrast == .increased,
-                            isDark: colorScheme == .dark
-                        )
-                        .allowsHitTesting(false)
-                        HoverCanvasLayer(
-                            layout: layout,
-                            hoveredPath: activeHighlight,
-                            hoverLocation: hoverLocation,
-                            showTooltip: hoveredPath != nil,
-                            rotation: activeRotation,
-                            liftProgress: activeLift,
-                            highContrast: contrast == .increased,
-                            isDark: colorScheme == .dark
-                        )
-                        .allowsHitTesting(false)
-                    }
-                }
+        ZStack(alignment: .bottomTrailing) {
+            GeometryReader { geometry in
+                let side = min(geometry.size.width, geometry.size.height).rounded(.down)
+                let renderSide = layoutSide > 0 ? layoutSide : side
+                let scale = renderSide > 0 ? side / renderSide : 1
+                chartViewport(side: side, renderSide: renderSide, scale: scale)
+                    .frame(width: geometry.size.width, height: geometry.size.height)
             }
-            .frame(width: renderSide, height: renderSide)
-            .scaleEffect(scale)
+
+            dialSoundToggleButton
+                .padding(8)
+        }
+    }
+
+    @ViewBuilder
+    private func chartViewport(side: CGFloat, renderSide: CGFloat, scale: CGFloat) -> some View {
+        dialTimeline(renderSide: renderSide, scale: scale)
             .frame(width: side, height: side)
             .contentShape(Rectangle())
             .onContinuousHover { phase in
-                switch phase {
-                case .active(let location):
-                    isPointerInside = true
-                    guard !isTransitioning else {
-                        if hoveredPath != nil { clearHover() }
-                        return
-                    }
-                    let point = CGPoint(x: location.x / scale, y: location.y / scale)
-                    hoverLocation = point
-                    let activeRotation = currentRotation(at: Date())
-                    let nextHovered = layout?.segment(at: point, rotation: activeRotation)?.path
-                    if nextHovered != hoveredPath {
-                        hoveredPath = nextHovered
-                        startHoverLift(active: nextHovered != nil)
-                    }
-                case .ended:
-                    isPointerInside = false
-                    clearHover()
-                }
+                handleHoverPhase(phase, scale: scale)
             }
             .simultaneousGesture(
                 SpatialTapGesture().onEnded { value in
-                    guard !isTransitioning else { return }
-                    let point = CGPoint(x: value.location.x / scale, y: value.location.y / scale)
-                    let activeRotation = currentRotation(at: Date())
-                    guard let segment = layout?.segment(at: point, rotation: activeRotation) else { return }
-                    if segment.depth == 0 {
-                        onSelectCenter()
-                    } else if segment.kind == .directory {
-                        onSelectDirectory(segment.path)
-                    }
+                    handleTap(at: value.location, scale: scale)
                 }
+            )
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 4)
+                    .onChanged { value in
+                        handleBezelDragChanged(value, scale: scale)
+                    }
+                    .onEnded { _ in
+                        handleBezelDragEnded()
+                    }
             )
             .simultaneousGesture(
                 RotateGesture()
                     .onChanged { value in
-                        guard !isTransitioning else { return }
-                        cancelSpinAndCoast()
-                        if gestureBaseRotation == nil {
-                            gestureBaseRotation = dialRotation
-                        }
-                        if let base = gestureBaseRotation {
-                            applyScrubRotation(base + value.rotation.radians)
-                        }
+                        handleRotateChanged(value.rotation.radians)
                     }
                     .onEnded { _ in
-                        gestureBaseRotation = nil
+                        handleRotateEnded()
                     }
             )
             .fileDrag { location in
-                guard !isTransitioning else { return [] }
-                let point = CGPoint(x: location.x / scale, y: location.y / scale)
-                return draggableSegment(at: point).map { [collectedFile(for: $0)] } ?? []
+                fileDragPayload(at: location, scale: scale)
             } onBegin: { files in
                 collector.flagDraggedProtected(protectedReason(for: files))
             } onEnd: { _ in
@@ -182,58 +146,240 @@ struct RingsChartView: View {
                 guard let newPath else { return }
                 spinToHighlight(path: newPath)
             }
+            .onChange(of: dialSoundEnabled) { _, enabled in
+                feedbackController.onSoundToggleChanged(enabled: enabled)
+            }
             .onChange(of: side) { _, newSide in
-                if layout == nil, newSide > 0 {
-                    relayout(side: newSide, animate: true)
-                    return
-                }
-                resizeTask?.cancel()
-                resizeTask = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(120))
-                    guard !Task.isCancelled else { return }
-                    relayout(side: newSide, animate: false)
-                }
+                handleSideChange(newSide)
             }
             .onDisappear {
-                if let scrollMonitor {
-                    NSEvent.removeMonitor(scrollMonitor)
-                    self.scrollMonitor = nil
-                }
-                resizeTask?.cancel()
-                transitionTask?.cancel()
-                hoverTask?.cancel()
-                spinTask?.cancel()
-                coastTask?.cancel()
-                isTransitioning = false
-                isHoverAnimating = false
-                isSpinning = false
-                isCoasting = false
-                transitionStartDate = nil
-                hoverStartDate = nil
-                spinStartDate = nil
-                coastStartDate = nil
+                cleanupOnDisappear()
             }
-            .frame(width: geometry.size.width, height: geometry.size.height)
+    }
+
+    @ViewBuilder
+    private func dialTimeline(renderSide: CGFloat, scale: CGFloat) -> some View {
+        TimelineView(.animation(paused: !isTimelineActive)) { timeline in
+            let now = timeline.date
+            let progress = currentTransitionProgress(at: now)
+            let liftProgress = currentHoverLiftProgress(at: now)
+            let activeRotation = flywheel.visualRotation
+            let pawlAngle = pawl.angle
+            let activeHighlight = hoveredPath ?? highlightedPath
+            let activeLift = hoveredPath != nil ? liftProgress : (highlightedPath != nil ? 1.0 : 0.0)
+            let resolvedReadout = layout?.centerReadout(
+                rotation: activeRotation,
+                isInteracting: isInteractingWithDial,
+                isTransitioning: isTransitioning
+            )
+            ZStack {
+                if let layout, let resolvedReadout {
+                    ChartCanvasLayer(
+                        layout: layout,
+                        transition: transition,
+                        progress: progress,
+                        rotation: activeRotation,
+                        pawlAngle: pawlAngle,
+                        centerReadout: resolvedReadout,
+                        highContrast: contrast == .increased,
+                        isDark: colorScheme == .dark
+                    )
+                    .allowsHitTesting(false)
+                    HoverCanvasLayer(
+                        layout: layout,
+                        hoveredPath: activeHighlight,
+                        hoverLocation: hoverLocation,
+                        showTooltip: hoveredPath != nil && activeGestureOwner == .none,
+                        rotation: activeRotation,
+                        liftProgress: activeLift,
+                        centerReadout: resolvedReadout,
+                        highContrast: contrast == .increased,
+                        isDark: colorScheme == .dark
+                    )
+                    .allowsHitTesting(false)
+                }
+            }
+        }
+        .frame(width: renderSide, height: renderSide)
+        .scaleEffect(scale)
+    }
+
+    private func handleHoverPhase(_ phase: HoverPhase, scale: CGFloat) {
+        switch phase {
+        case .active(let location):
+            isPointerInside = true
+            guard !isTransitioning else {
+                if hoveredPath != nil { clearHover() }
+                return
+            }
+            let point = CGPoint(x: location.x / scale, y: location.y / scale)
+            hoverLocation = point
+            let nextHovered = layout?.segment(at: point, rotation: flywheel.visualRotation)?.path
+            if nextHovered != hoveredPath {
+                hoveredPath = nextHovered
+                startHoverLift(active: nextHovered != nil)
+            }
+        case .ended:
+            isPointerInside = false
+            clearHover()
         }
     }
 
-    // MARK: - Rotation & Haptics
+    private func handleTap(at location: CGPoint, scale: CGFloat) {
+        if suppressNextTap {
+            suppressNextTap = false
+            return
+        }
+        guard !isTransitioning else { return }
+        let point = CGPoint(x: location.x / scale, y: location.y / scale)
+        guard let segment = layout?.segment(at: point, rotation: flywheel.visualRotation) else { return }
+        if segment.depth == 0 {
+            onSelectCenter()
+        } else if segment.kind == .directory {
+            onSelectDirectory(segment.path)
+        }
+    }
 
-    private func currentRotation(at date: Date) -> Double {
-        if isSpinning, let start = spinStartDate, spinDuration > 0 {
-            let rawT = RingsChartMotion.progress(elapsed: date.timeIntervalSince(start), duration: spinDuration)
-            let eased = RingsChartMotion.criticallyDamped(rawT, mass: spinMass)
-            return spinFromRotation + (spinToRotation - spinFromRotation) * eased
+    private func fileDragPayload(at location: CGPoint, scale: CGFloat) -> [CollectedFile] {
+        guard !isTransitioning, activeGestureOwner == .none else { return [] }
+        let point = CGPoint(x: location.x / scale, y: location.y / scale)
+        if layout?.isInBezelRing(point) == true { return [] }
+        return draggableSegment(at: point).map { [collectedFile(for: $0)] } ?? []
+    }
+
+    private func handleSideChange(_ newSide: CGFloat) {
+        if layout == nil, newSide > 0 {
+            relayout(side: newSide, animate: true)
+            return
         }
-        if isCoasting, let start = coastStartDate {
-            return RingsChartMotion.analyticCoast(
-                startRotation: coastStartRotation,
-                initialVelocity: coastVelocity,
-                elapsed: date.timeIntervalSince(start),
-                mass: coastMass
-            )
+        resizeTask?.cancel()
+        resizeTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            relayout(side: newSide, animate: false)
         }
-        return dialRotation
+    }
+
+    private func cleanupOnDisappear() {
+        if let scrollMonitor {
+            NSEvent.removeMonitor(scrollMonitor)
+            self.scrollMonitor = nil
+        }
+        resizeTask?.cancel()
+        transitionTask?.cancel()
+        hoverTask?.cancel()
+        spinTask?.cancel()
+        physicsTask?.cancel()
+        trackpadIdleTask?.cancel()
+        physicsTask = nil
+        isTransitioning = false
+        isHoverAnimating = false
+        isSpinning = false
+        activeGestureOwner = .none
+        suppressingNativeMomentum = false
+        transitionStartDate = nil
+        hoverStartDate = nil
+        pawl.reset()
+        feedbackController.reset()
+    }
+
+    private var dialSoundToggleButton: some View {
+        let iconName = dialSoundEnabled ? "speaker.wave.2.fill" : "speaker.slash.fill"
+        let iconColor: Color = dialSoundEnabled ? Color.primary.opacity(0.82) : Color.secondary.opacity(0.75)
+        let fillColor: Color = colorScheme == .dark ? Color.white.opacity(0.07) : Color.black.opacity(0.05)
+        let strokeColor: Color = colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.12)
+        return Button {
+            dialSoundEnabled.toggle()
+        } label: {
+            Image(systemName: iconName)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(iconColor)
+                .frame(width: 26, height: 26)
+                .background(Circle().fill(fillColor))
+                .overlay(Circle().strokeBorder(strokeColor, lineWidth: 0.75))
+        }
+        .buttonStyle(.plain)
+        .help(dialSoundEnabled ? "Dial tumbler sound on (click to mute)" : "Dial tumbler sound muted (click to enable)")
+        .accessibilityLabel("Dial tumbler sound")
+        .accessibilityValue(dialSoundEnabled ? "On" : "Off")
+    }
+
+    // MARK: - Safe-Tumbler Input Arbitration
+
+    private var monotonicNow: Double {
+        ProcessInfo.processInfo.systemUptime
+    }
+
+    private func handleBezelDragChanged(_ value: DragGesture.Value, scale: CGFloat) {
+        guard !isTransitioning, let layout, scale > 0 else { return }
+        let startPoint = CGPoint(x: value.startLocation.x / scale, y: value.startLocation.y / scale)
+        if activeGestureOwner == .none {
+            guard layout.isInBezelRing(startPoint) else { return }
+            cancelProgrammaticSpin()
+            flywheel.cancelCoast()
+            stopPhysicsDriverIfIdle()
+            suppressingNativeMomentum = false
+            activeGestureOwner = .bezelDrag
+            suppressNextTap = true
+            let now = monotonicNow
+            lastDirectInputTime = now
+            velocityTracker.reset()
+            velocityTracker.record(angle: flywheel.visualRotation, at: now)
+            bezelLastAngle = atan2(startPoint.y - layout.center.y, startPoint.x - layout.center.x)
+        }
+        guard activeGestureOwner == .bezelDrag, let previousAngle = bezelLastAngle else { return }
+        let currentPoint = CGPoint(x: value.location.x / scale, y: value.location.y / scale)
+        let currentAngle = atan2(currentPoint.y - layout.center.y, currentPoint.x - layout.center.x)
+        let delta = RingsChartMotion.shortestAngleDelta(from: previousAngle, to: currentAngle)
+        bezelLastAngle = currentAngle
+        applyDirectRotation(delta: delta, at: monotonicNow)
+    }
+
+    private func handleBezelDragEnded() {
+        guard activeGestureOwner == .bezelDrag else { return }
+        let now = monotonicNow
+        let velocity = velocityTracker.releaseVelocity(at: now)
+        activeGestureOwner = .none
+        bezelLastAngle = nil
+        releaseFlywheelCoast(velocity: velocity)
+        // Clear tap suppression shortly after release in case no tap fires.
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(140))
+            suppressNextTap = false
+        }
+    }
+
+    private func handleRotateChanged(_ radians: Double) {
+        guard !isTransitioning else { return }
+        guard activeGestureOwner == .none || activeGestureOwner == .rotate else { return }
+        let now = monotonicNow
+        if activeGestureOwner == .none {
+            cancelProgrammaticSpin()
+            flywheel.cancelCoast()
+            suppressingNativeMomentum = false
+            activeGestureOwner = .rotate
+            lastRotateRadians = radians
+            lastDirectInputTime = now
+            velocityTracker.reset()
+            velocityTracker.record(angle: flywheel.visualRotation, at: now)
+            return
+        }
+        guard let previous = lastRotateRadians else {
+            lastRotateRadians = radians
+            return
+        }
+        let delta = radians - previous
+        lastRotateRadians = radians
+        applyDirectRotation(delta: delta, at: now)
+    }
+
+    private func handleRotateEnded() {
+        guard activeGestureOwner == .rotate else { return }
+        let now = monotonicNow
+        let velocity = velocityTracker.releaseVelocity(at: now)
+        activeGestureOwner = .none
+        lastRotateRadians = nil
+        releaseFlywheelCoast(velocity: velocity)
     }
 
     private func installScrollMonitorIfNeeded() {
@@ -246,90 +392,172 @@ struct RingsChartView: View {
     private func handleScrollWheel(_ event: NSEvent) -> NSEvent? {
         guard isPointerInside, !isTransitioning else { return event }
         if let windowNumber, event.windowNumber != windowNumber { return event }
+
+        let now = monotonicNow
+
+        // Suppress macOS native trackpad momentum after launching our custom safe-tumbler flywheel coast.
+        if event.hasPreciseScrollingDeltas && !event.momentumPhase.isEmpty {
+            if suppressingNativeMomentum {
+                if event.momentumPhase == .ended || event.momentumPhase == .cancelled {
+                    suppressingNativeMomentum = false
+                }
+                return nil
+            }
+            // If native momentum arrives without a tracked gesture and is vertical, let it scrub gently.
+        }
+
+        // Process trackpad .ended/.cancelled BEFORE the zero-delta guard so release velocity launches cleanly.
+        if event.hasPreciseScrollingDeltas && (event.phase == .ended || event.phase == .cancelled) {
+            if activeGestureOwner == .trackpadScroll {
+                trackpadIdleTask?.cancel()
+                let velocity = velocityTracker.releaseVelocity(at: now)
+                activeGestureOwner = .none
+                suppressingNativeMomentum = true
+                releaseFlywheelCoast(velocity: velocity)
+                return nil
+            }
+            return event
+        }
+
         // Let horizontal two-finger back/forward swipe pass through untouched.
         guard abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX),
               abs(event.scrollingDeltaY) > 0.01 else {
             return event
         }
 
-        let mass = RingsChartMotion.massFactor(forBytes: root.size)
         if event.hasPreciseScrollingDeltas {
-            cancelSpinAndCoast()
-            // Scale subtle weight into trackpad scrubbing sensitivity.
-            let sensitivity = 0.0085 - 0.0022 * mass
-            let deltaRadians = Double(event.scrollingDeltaY) * sensitivity
-            applyScrubRotation(dialRotation + deltaRadians)
-        } else {
-            // Stepped mouse wheel: kick a mass-weighted analytic flywheel coast.
-            let settled = currentRotation(at: Date())
-            let impulse = Double(event.scrollingDeltaY) * (0.45 - 0.12 * mass)
-            startAnalyticCoast(from: settled, velocity: impulse, mass: mass)
-        }
-        return nil
-    }
-
-    private func applyScrubRotation(_ nextRotation: Double) {
-        dialRotation = nextRotation
-        checkTopCrossingHaptic(at: nextRotation)
-        if isPointerInside {
-            hoveredPath = layout?.segment(at: hoverLocation, rotation: nextRotation)?.path
-        }
-    }
-
-    private func checkTopCrossingHaptic(at rotation: Double) {
-        guard let topPath = layout?.topSegment(forRotation: rotation)?.path else { return }
-        if let previous = lastTopSegmentPath, previous != topPath {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        }
-        lastTopSegmentPath = topPath
-    }
-
-    private func cancelSpinAndCoast() {
-        if isSpinning || isCoasting {
-            dialRotation = currentRotation(at: Date())
-        }
-        spinTask?.cancel()
-        coastTask?.cancel()
-        isSpinning = false
-        isCoasting = false
-        spinStartDate = nil
-        coastStartDate = nil
-    }
-
-    private func startAnalyticCoast(from start: Double, velocity: Double, mass: Double) {
-        cancelSpinAndCoast()
-        if A11y.reduceMotion {
-            let finalRotation = RingsChartMotion.analyticCoast(
-                startRotation: start, initialVelocity: velocity, elapsed: 0.3, mass: mass
-            )
-            applyScrubRotation(finalRotation)
-            return
-        }
-        let duration = RingsChartMotion.coastDuration(initialVelocity: velocity, mass: mass)
-        guard duration > 0.02 else { return }
-
-        coastStartRotation = start
-        coastVelocity = velocity
-        coastMass = mass
-        coastStartDate = Date()
-        isCoasting = true
-        coastTask = Task { @MainActor in
-            let steps = max(Int((duration / 0.04).rounded()), 1)
-            for _ in 0..<steps {
-                try? await Task.sleep(for: .milliseconds(40))
-                guard !Task.isCancelled else { return }
-                let nowRot = currentRotation(at: Date())
-                checkTopCrossingHaptic(at: nowRot)
+            guard activeGestureOwner == .none || activeGestureOwner == .trackpadScroll else { return nil }
+            let isBegin = event.phase == .began || activeGestureOwner != .trackpadScroll
+            if isBegin {
+                cancelProgrammaticSpin()
+                flywheel.cancelCoast()
+                suppressingNativeMomentum = false
+                activeGestureOwner = event.phase.isEmpty ? .none : .trackpadScroll
+                lastDirectInputTime = now
+                velocityTracker.reset()
+                velocityTracker.record(angle: flywheel.visualRotation, at: now)
             }
-            guard !Task.isCancelled else { return }
-            let finalRot = RingsChartMotion.analyticCoast(
-                startRotation: start, initialVelocity: velocity, elapsed: duration, mass: mass
-            )
-            dialRotation = finalRot
-            checkTopCrossingHaptic(at: finalRot)
-            isCoasting = false
-            coastStartDate = nil
+            let mass = RingsChartMotion.massFactor(forBytes: root.size)
+            let sensitivity = 0.0092 - 0.0018 * mass
+            let deltaRadians = Double(event.scrollingDeltaY) * sensitivity
+            applyDirectRotation(delta: deltaRadians, at: now)
+
+            if event.phase.isEmpty {
+                schedulePhaseLessTrackpadRelease()
+            }
+            return nil
+        } else {
+            // Stepped mouse wheel: accumulate signed impulses directly into flywheel momentum.
+            guard activeGestureOwner == .none else { return nil }
+            cancelProgrammaticSpin()
+            suppressingNativeMomentum = false
+            let prevVisual = flywheel.visualRotation
+            let reduceMotion = A11y.reduceMotion
+            flywheel.applyWheelImpulse(deltaY: Double(event.scrollingDeltaY), reduceMotion: reduceMotion)
+            if reduceMotion {
+                let detents = layout?.seamDetents ?? []
+                let crossings = DialFlywheel.detectCrossings(
+                    from: prevVisual,
+                    to: flywheel.visualRotation,
+                    speed: 2.0,
+                    detents: detents
+                )
+                processCrossings(crossings, at: now, reduceMotion: true)
+            } else {
+                ensurePhysicsDriverRunning()
+            }
+            return nil
         }
+    }
+
+    private func schedulePhaseLessTrackpadRelease() {
+        trackpadIdleTask?.cancel()
+        trackpadIdleTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(85))
+            guard !Task.isCancelled, activeGestureOwner == .none else { return }
+            let velocity = velocityTracker.releaseVelocity(at: monotonicNow)
+            releaseFlywheelCoast(velocity: velocity)
+        }
+    }
+
+    private func applyDirectRotation(delta: Double, at now: Double) {
+        let dt = max(now - lastDirectInputTime, 0.008)
+        lastDirectInputTime = now
+        let detents = layout?.seamDetents ?? []
+        let reduceMotion = A11y.reduceMotion
+        let crossings = flywheel.applyDirectDelta(delta, dt: dt, detents: detents, reduceMotion: reduceMotion)
+        velocityTracker.record(angle: flywheel.visualRotation, at: now)
+        processCrossings(crossings, at: now, reduceMotion: reduceMotion)
+        updateHoverFromCurrentRotation()
+    }
+
+    private func releaseFlywheelCoast(velocity: Double) {
+        let detents = layout?.seamDetents ?? []
+        flywheel.releaseCoast(velocity: velocity, detents: detents, reduceMotion: A11y.reduceMotion)
+        if flywheel.isMoving || pawl.isActive {
+            ensurePhysicsDriverRunning()
+        }
+    }
+
+    // MARK: - Single Main-Actor Physics & Feedback Driver
+
+    private func ensurePhysicsDriverRunning() {
+        guard physicsTask == nil else { return }
+        lastPhysicsTime = monotonicNow
+        physicsTask = Task { @MainActor in
+            defer { physicsTask = nil }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(8))
+                guard !Task.isCancelled else { return }
+                let now = monotonicNow
+                let dt = max(now - lastPhysicsTime, 0)
+                lastPhysicsTime = now
+                let detents = self.layout?.seamDetents ?? []
+                let crossings = self.flywheel.step(dt: dt, detents: detents)
+                self.pawl.step(dt: dt)
+                if !crossings.isEmpty {
+                    self.processCrossings(crossings, at: now, reduceMotion: A11y.reduceMotion)
+                }
+                if self.isPointerInside && self.flywheel.isMoving {
+                    self.updateHoverFromCurrentRotation()
+                }
+                if !self.flywheel.isMoving && !self.pawl.isActive {
+                    return
+                }
+            }
+        }
+    }
+
+    private func stopPhysicsDriverIfIdle() {
+        if !flywheel.isMoving && !pawl.isActive {
+            physicsTask?.cancel()
+            physicsTask = nil
+        }
+    }
+
+    private func processCrossings(_ crossings: [DialFlywheel.SeamCrossing], at now: Double, reduceMotion: Bool) {
+        guard !crossings.isEmpty else { return }
+        if !reduceMotion, let strongest = crossings.max(by: { $0.enteringMass < $1.enteringMass }) {
+            pawl.trigger(
+                direction: strongest.direction,
+                mass: strongest.enteringMass,
+                speed: strongest.speed,
+                reduceMotion: false
+            )
+            ensurePhysicsDriverRunning()
+        }
+        feedbackController.handle(crossings: crossings, at: now, soundEnabled: dialSoundEnabled)
+    }
+
+    private func updateHoverFromCurrentRotation() {
+        guard isPointerInside else { return }
+        hoveredPath = layout?.segment(at: hoverLocation, rotation: flywheel.visualRotation)?.path
+    }
+
+    private func cancelProgrammaticSpin() {
+        spinTask?.cancel()
+        spinTask = nil
+        isSpinning = false
     }
 
     private func spinToHighlight(path: String) {
@@ -337,31 +565,56 @@ struct RingsChartView: View {
               let segment = layout.segments.first(where: { $0.path == path && $0.depth >= 1 }) else {
             return
         }
-        let current = currentRotation(at: Date())
+        let current = flywheel.visualRotation
         let target = RingsChartMotion.rotationToAlignTop(for: segment, from: current)
         guard abs(target - current) > 0.02 else { return }
 
-        cancelSpinAndCoast()
+        cancelProgrammaticSpin()
+        flywheel.cancelCoast()
+        activeGestureOwner = .none
+        suppressingNativeMomentum = false
+
         if A11y.reduceMotion {
-            dialRotation = target
-            lastTopSegmentPath = layout.topSegment(forRotation: target)?.path
+            flywheel.setRotation(target)
             return
         }
+
         let mass = RingsChartMotion.massFactor(forBytes: segment.size)
         let duration = RingsChartMotion.weightedDuration(forBytes: segment.size, share: segment.fractionOfRoot)
-        spinFromRotation = current
-        spinToRotation = target
-        spinMass = mass
-        spinDuration = duration
-        spinStartDate = Date()
+        let startUptime = monotonicNow
         isSpinning = true
         spinTask = Task { @MainActor in
-            try? await Task.sleep(for: .seconds(duration + 0.03))
-            guard !Task.isCancelled else { return }
-            dialRotation = target
-            lastTopSegmentPath = self.layout?.topSegment(forRotation: target)?.path
-            isSpinning = false
-            spinStartDate = nil
+            defer {
+                isSpinning = false
+                spinTask = nil
+            }
+            var previousAngle = current
+            var lastTick = startUptime
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(8))
+                guard !Task.isCancelled else { return }
+                let now = monotonicNow
+                let dt = max(now - lastTick, 0.008)
+                lastTick = now
+                let rawT = RingsChartMotion.progress(elapsed: now - startUptime, duration: duration)
+                let eased = RingsChartMotion.criticallyDamped(rawT, mass: mass)
+                let nextAngle = current + (target - current) * eased
+                let detents = self.layout?.seamDetents ?? []
+                let speed = abs(nextAngle - previousAngle) / dt
+                let crossings = DialFlywheel.detectCrossings(
+                    from: previousAngle,
+                    to: nextAngle,
+                    speed: speed,
+                    detents: detents
+                )
+                self.flywheel.setRotation(nextAngle)
+                self.processCrossings(crossings, at: now, reduceMotion: false)
+                previousAngle = nextAngle
+                if rawT >= 1.0 {
+                    self.flywheel.setRotation(target)
+                    return
+                }
+            }
         }
     }
 
@@ -428,27 +681,42 @@ struct RingsChartView: View {
         )
         layout = nextLayout
 
+        let startRotation = flywheel.visualRotation
+        let rootChanged = previousLayout?.segments.first?.path != nextLayout.segments.first?.path
+        if rootChanged {
+            cancelProgrammaticSpin()
+            trackpadIdleTask?.cancel()
+            activeGestureOwner = .none
+            suppressingNativeMomentum = false
+            flywheel.resetToCanonical(inertia: nextLayout.rotationalInertia)
+            pawl.reset()
+            feedbackController.stopAudio()
+            stopPhysicsDriverIfIdle()
+        } else {
+            flywheel.configure(inertia: nextLayout.rotationalInertia)
+        }
+
         guard animate, !A11y.reduceMotion else {
             transitionTask?.cancel()
             isTransitioning = false
             transition = .none
             transitionStartDate = nil
-            lastTopSegmentPath = nextLayout.topSegment(forRotation: dialRotation)?.path
+            if rootChanged, let highlightedPath = self.highlightedPath {
+                self.spinToHighlight(path: highlightedPath)
+            }
             return
         }
 
-        let startRotation = currentRotation(at: Date())
         let kind = RingsChartMotion.classifyTransition(
             from: previousLayout, to: nextLayout, previousRotation: startRotation
         )
         guard kind != .none else { return }
 
         transitionTask?.cancel()
-        cancelSpinAndCoast()
+        cancelProgrammaticSpin()
         clearHover()
-        // Smoothly settle dial rotation back to canonical alignment on root navigation.
-        dialRotation = 0
-        lastTopSegmentPath = nextLayout.topSegment(forRotation: 0)?.path
+        flywheel.resetToCanonical(inertia: nextLayout.rotationalInertia)
+        pawl.reset()
         transition = kind
         transitionStartDate = Date()
         isTransitioning = true
@@ -492,16 +760,14 @@ struct RingsChartView: View {
 
     private var draggableSegment: RingsChartLayout.Segment? {
         guard isPointerInside else { return nil }
-        let activeRotation = currentRotation(at: Date())
-        guard let segment = layout?.segment(at: hoverLocation, rotation: activeRotation) else {
+        guard let segment = layout?.segment(at: hoverLocation, rotation: flywheel.visualRotation) else {
             return nil
         }
         return isDraggable(segment) ? segment : nil
     }
 
     private func draggableSegment(at location: CGPoint) -> RingsChartLayout.Segment? {
-        let activeRotation = currentRotation(at: Date())
-        guard let segment = layout?.segment(at: location, rotation: activeRotation), isDraggable(segment) else { return nil }
+        guard let segment = layout?.segment(at: location, rotation: flywheel.visualRotation), isDraggable(segment) else { return nil }
         return segment
     }
 
@@ -531,6 +797,8 @@ private struct ChartCanvasLayer: View {
     let transition: RingsChartMotion.TransitionKind
     let progress: Double
     let rotation: Double
+    let pawlAngle: Double
+    let centerReadout: RingsChartLayout.CenterReadout
     let highContrast: Bool
     let isDark: Bool
 
@@ -539,6 +807,7 @@ private struct ChartCanvasLayer: View {
             ChartDrawing.drawMachinedBezel(
                 layout: layout,
                 rotation: rotation,
+                pawlAngle: pawlAngle,
                 highContrast: highContrast,
                 isDark: isDark,
                 in: &context
@@ -549,7 +818,9 @@ private struct ChartCanvasLayer: View {
                     let rotated = RingsChartMotion.rotated(segment, by: rotation)
                     ChartDrawing.draw(
                         rotated, layout: layout, highlighted: false,
-                        highContrast: highContrast, isDark: isDark, in: &context
+                        highContrast: highContrast, isDark: isDark,
+                        centerReadout: centerReadout,
+                        in: &context
                     )
                 }
                 return
@@ -561,7 +832,9 @@ private struct ChartCanvasLayer: View {
                     let rotated = RingsChartMotion.rotated(segment, by: rotation)
                     ChartDrawing.draw(
                         rotated, layout: layout, highlighted: false,
-                        highContrast: highContrast, isDark: isDark, in: &context
+                        highContrast: highContrast, isDark: isDark,
+                        centerReadout: centerReadout,
+                        in: &context
                     )
                 }
 
@@ -611,6 +884,7 @@ private struct ChartCanvasLayer: View {
             rotated, layout: layout, highlighted: false,
             highContrast: highContrast, isDark: isDark,
             labelOpacity: frame.labelOpacity,
+            centerReadout: centerReadout,
             in: &layer
         )
     }
@@ -623,6 +897,7 @@ private struct HoverCanvasLayer: View {
     let showTooltip: Bool
     let rotation: Double
     let liftProgress: Double
+    let centerReadout: RingsChartLayout.CenterReadout
     let highContrast: Bool
     let isDark: Bool
 
@@ -638,6 +913,7 @@ private struct HoverCanvasLayer: View {
                 lifted, layout: layout, highlighted: true,
                 highContrast: highContrast, isDark: isDark,
                 rimGlow: liftProgress * 0.55,
+                centerReadout: centerReadout,
                 in: &context
             )
             if showTooltip {
@@ -653,10 +929,14 @@ private struct HoverCanvasLayer: View {
 }
 
 private enum ChartDrawing {
-    /// Renders a machined precision-instrument bezel with 72 rotating degree ticks and a fixed 12 o'clock index pointer.
+    private static let vermilion = Color(red: 0.90, green: 0.28, blue: 0.18)
+
+    /// Renders a machined precision-instrument bezel with recessed fixed-light depth,
+    /// 72 rotating degree ticks, and a hinged mechanical 12 o'clock pawl.
     static func drawMachinedBezel(
         layout: RingsChartLayout.Layout,
         rotation: Double,
+        pawlAngle: Double,
         highContrast: Bool,
         isDark: Bool,
         in context: inout GraphicsContext
@@ -665,16 +945,45 @@ private enum ChartDrawing {
         guard bezelRadius > 16 else { return }
 
         let baseColor: Color = isDark ? .white : .black
-        let trackAlpha = highContrast ? 0.30 : (isDark ? 0.14 : 0.12)
-        let track = Path(ellipseIn: CGRect(
+        let rect = CGRect(
             x: layout.center.x - bezelRadius,
             y: layout.center.y - bezelRadius,
             width: bezelRadius * 2,
             height: bezelRadius * 2
-        ))
-        context.stroke(track, with: .color(baseColor.opacity(trackAlpha)), lineWidth: 0.75)
+        )
 
-        // 72 hairline degree ticks (every 5°), turning with the dial.
+        // Recessed machined groove beneath the bezel track (stays stationary under fixed overhead light).
+        let channelRadius = bezelRadius + 2.5
+        let channelRect = CGRect(
+            x: layout.center.x - channelRadius,
+            y: layout.center.y - channelRadius,
+            width: channelRadius * 2,
+            height: channelRadius * 2
+        )
+        let channelPath = Path(ellipseIn: channelRect)
+        let channelColors: [Color] = isDark
+            ? [Color.black.opacity(0.45), Color.white.opacity(0.08)]
+            : [Color.black.opacity(0.14), Color.white.opacity(0.50)]
+        let channelShading = GraphicsContext.Shading.linearGradient(
+            Gradient(colors: channelColors),
+            startPoint: CGPoint(x: channelRect.minX, y: channelRect.minY),
+            endPoint: CGPoint(x: channelRect.maxX, y: channelRect.maxY)
+        )
+        context.stroke(channelPath, with: channelShading, lineWidth: 5.5)
+
+        // Crisp metallic bevel rim lit from fixed top-left light source.
+        let track = Path(ellipseIn: rect)
+        let rimColors: [Color] = isDark
+            ? [Color.white.opacity(highContrast ? 0.42 : 0.24), Color.white.opacity(0.06), Color.black.opacity(0.42)]
+            : [Color.white.opacity(0.75), Color.black.opacity(0.10), Color.black.opacity(highContrast ? 0.36 : 0.22)]
+        let rimShading = GraphicsContext.Shading.linearGradient(
+            Gradient(colors: rimColors),
+            startPoint: CGPoint(x: rect.minX, y: rect.minY),
+            endPoint: CGPoint(x: rect.maxX, y: rect.maxY)
+        )
+        context.stroke(track, with: rimShading, lineWidth: 1.1)
+
+        // 72 hairline degree ticks (every 5°), turning cleanly underneath the fixed light.
         let tickCount = 72
         for i in 0..<tickCount {
             let angle = Double(i) * (2.0 * .pi / Double(tickCount)) + rotation
@@ -693,20 +1002,35 @@ private enum ChartDrawing {
                 y: layout.center.y + sin(angle) * outerR
             ))
             let alpha = isCardinal
-                ? (highContrast ? 0.75 : 0.42)
-                : (isMajor ? (highContrast ? 0.50 : 0.26) : (highContrast ? 0.30 : 0.13))
-            context.stroke(tick, with: .color(baseColor.opacity(alpha)), lineWidth: isCardinal ? 1.2 : 0.75)
+                ? (highContrast ? 0.78 : 0.46)
+                : (isMajor ? (highContrast ? 0.52 : 0.28) : (highContrast ? 0.32 : 0.14))
+            context.stroke(tick, with: .color(baseColor.opacity(alpha)), lineWidth: isCardinal ? 1.25 : 0.75)
         }
 
-        // Fixed 12 o'clock precision index pointer triangle.
-        let tipY = layout.center.y - bezelRadius - 2
-        let baseY = tipY - 7
+        // Hinged 12 o'clock mechanical index pawl: pivots at base midpoint; tip kicks with tangential travel.
+        let tipY = layout.center.y - bezelRadius - 1.5
+        let baseY = tipY - 8.0
+        let pivot = CGPoint(x: layout.center.x, y: baseY)
+        var pawlContext = context
+        pawlContext.translateBy(x: pivot.x, y: pivot.y)
+        // Flipped canvas (+x right, +y down): rotating by -pawlAngle deflects the downward tip to +x on clockwise travel.
+        if abs(pawlAngle) > 1e-5 {
+            pawlContext.rotate(by: .radians(-pawlAngle))
+        }
         var pointer = Path()
-        pointer.move(to: CGPoint(x: layout.center.x, y: tipY))
-        pointer.addLine(to: CGPoint(x: layout.center.x - 4.2, y: baseY))
-        pointer.addLine(to: CGPoint(x: layout.center.x + 4.2, y: baseY))
+        pointer.move(to: CGPoint(x: 0, y: tipY - baseY))
+        pointer.addLine(to: CGPoint(x: -4.4, y: 0))
+        pointer.addLine(to: CGPoint(x: 4.4, y: 0))
         pointer.closeSubpath()
-        context.fill(pointer, with: .color(Color(red: 0.90, green: 0.28, blue: 0.18)))
+        pawlContext.fill(pointer, with: .color(vermilion))
+        pawlContext.stroke(pointer, with: .color(Color.black.opacity(isDark ? 0.40 : 0.22)), lineWidth: 0.6)
+
+        // Subtle machined pivot pin at the pawl hinge.
+        let pinRect = CGRect(x: -1.35, y: -1.35, width: 2.7, height: 2.7)
+        pawlContext.fill(
+            Path(ellipseIn: pinRect),
+            with: .color(isDark ? Color.white.opacity(0.65) : Color.black.opacity(0.45))
+        )
     }
 
     static func draw(
@@ -717,6 +1041,7 @@ private enum ChartDrawing {
         isDark: Bool,
         labelOpacity: Double = 1.0,
         rimGlow: Double = 0.0,
+        centerReadout: RingsChartLayout.CenterReadout? = nil,
         in context: inout GraphicsContext
     ) {
         let seamColor: Color = isDark
@@ -735,26 +1060,51 @@ private enum ChartDrawing {
         if segment.depth == 0 {
             guard segment.outerRadius > 0.5 else { return }
             let fill = ChartPalette.centerColor(highlighted: highlighted)
-            let disk = Path(ellipseIn: CGRect(
+            let hubRect = CGRect(
                 x: layout.center.x - segment.outerRadius,
                 y: layout.center.y - segment.outerRadius,
                 width: segment.outerRadius * 2,
                 height: segment.outerRadius * 2
-            ))
+            )
+            let disk = Path(ellipseIn: hubRect)
             context.fill(disk, with: .color(fill))
+
+            // Fixed off-center top-left overhead specular dome shading so the hub reads as solid anodized metal.
+            let lightCenter = CGPoint(
+                x: layout.center.x - segment.outerRadius * 0.30,
+                y: layout.center.y - segment.outerRadius * 0.30
+            )
+            let domeColors: [Color] = isDark
+                ? [Color.white.opacity(0.13), Color.white.opacity(0.02), Color.black.opacity(0.24)]
+                : [Color.white.opacity(0.48), Color.white.opacity(0.06), Color.black.opacity(0.10)]
+            let domeShading = GraphicsContext.Shading.radialGradient(
+                Gradient(colors: domeColors),
+                center: lightCenter,
+                startRadius: 0,
+                endRadius: segment.outerRadius * 1.45
+            )
+            context.fill(disk, with: domeShading)
             context.stroke(disk, with: .color(seamColor), lineWidth: borderWidth)
 
-            // Recessed inner bevel ring on the machined center hub.
+            // Recessed inner bevel ring under fixed directional light.
             if segment.outerRadius > 10 {
                 let insetR = segment.outerRadius - 3
-                let bevel = Path(ellipseIn: CGRect(
+                let bevelRect = CGRect(
                     x: layout.center.x - insetR,
                     y: layout.center.y - insetR,
                     width: insetR * 2,
                     height: insetR * 2
-                ))
-                let bevelColor: Color = isDark ? .white.opacity(0.14) : .white.opacity(0.55)
-                context.stroke(bevel, with: .color(bevelColor), lineWidth: 0.75)
+                )
+                let bevel = Path(ellipseIn: bevelRect)
+                let bevelColors: [Color] = isDark
+                    ? [Color.white.opacity(0.22), Color.white.opacity(0.04), Color.black.opacity(0.35)]
+                    : [Color.white.opacity(0.75), Color.white.opacity(0.15), Color.black.opacity(0.16)]
+                let bevelShading = GraphicsContext.Shading.linearGradient(
+                    Gradient(colors: bevelColors),
+                    startPoint: CGPoint(x: bevelRect.minX, y: bevelRect.minY),
+                    endPoint: CGPoint(x: bevelRect.maxX, y: bevelRect.maxY)
+                )
+                context.stroke(bevel, with: bevelShading, lineWidth: 0.85)
             }
 
             if rimGlow > 0.01 {
@@ -763,7 +1113,12 @@ private enum ChartDrawing {
             if labelOpacity > 0.01 {
                 var labelContext = context
                 labelContext.opacity *= labelOpacity
-                drawCenterLabel(for: segment, layout: layout, in: &labelContext)
+                let readout = centerReadout ?? .root(
+                    name: segment.name,
+                    size: segment.size,
+                    freeBytes: layout.freeBytes
+                )
+                drawCenterLabel(for: readout, outerRadius: segment.outerRadius, layout: layout, in: &labelContext)
             }
             return
         }
@@ -890,53 +1245,118 @@ private enum ChartDrawing {
     }
 
     private static func drawCenterLabel(
-        for segment: RingsChartLayout.Segment,
+        for readout: RingsChartLayout.CenterReadout,
+        outerRadius: CGFloat,
         layout: RingsChartLayout.Layout,
         in context: inout GraphicsContext
     ) {
-        var lines: [GraphicsContext.ResolvedText] = [
-            context.resolve(
-                Text(segment.name)
+        let maxWidth = outerRadius * 1.54
+        let maxHeight = outerRadius * 1.64
+        let unbounded = CGSize(width: CGFloat.greatestFiniteMagnitude, height: 40)
+
+        var lines: [GraphicsContext.ResolvedText] = []
+        let showIndexDot: Bool
+
+        switch readout {
+        case .root(let name, let size, let freeBytes):
+            showIndexDot = false
+            lines.append(context.resolve(
+                Text(truncatedLabel(name, maxWidth: maxWidth, font: .system(size: 11.5, weight: .semibold), in: context))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.primary)
-            ),
-            context.resolve(
-                Text(ByteFormatter.formatFileSize(segment.size))
+            ))
+            lines.append(context.resolve(
+                Text(ByteFormatter.formatFileSize(size))
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
                     .monospacedDigit()
-                    .foregroundStyle(.primary.opacity(0.82))
-            ),
-        ]
-        if let free = layout.freeBytes {
+                    .foregroundStyle(.primary.opacity(0.84))
+            ))
+            if let free = freeBytes {
+                lines.append(context.resolve(
+                    Text("\(ByteFormatter.formatFileSize(free)) free")
+                        .font(.system(size: 9.5, weight: .regular, design: .monospaced))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                ))
+            }
+
+        case .indexed(let name, let size, let shareFraction, let isFreeSpace):
+            showIndexDot = true
+            let pct = shareFraction * 100
+            let pctText = pct >= 9.95 ? String(format: "%.0f%%", pct) : String(format: "%.1f%%", pct)
+            let subtitle = isFreeSpace ? "\(pctText) free" : pctText
             lines.append(context.resolve(
-                Text("\(ByteFormatter.formatFileSize(free)) free")
-                    .font(.system(size: 9.5, weight: .regular, design: .monospaced))
+                Text(truncatedLabel(name, maxWidth: maxWidth, font: .system(size: 11, weight: .semibold), in: context))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.primary)
+            ))
+            lines.append(context.resolve(
+                Text(ByteFormatter.formatFileSize(size))
+                    .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                    .monospacedDigit()
+                    .foregroundStyle(.primary.opacity(0.92))
+            ))
+            lines.append(context.resolve(
+                Text(subtitle)
+                    .font(.system(size: 9.5, weight: .medium, design: .monospaced))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             ))
         }
 
-        let maxWidth = segment.outerRadius * 1.52
-        let maxHeight = segment.outerRadius * 1.62
-        let unbounded = CGSize(width: CGFloat.greatestFiniteMagnitude, height: 40)
         var sizes = lines.map { $0.measure(in: unbounded) }
-        if sizes[0].width > maxWidth {
+        if sizes.count > 1 && sizes[0].width > maxWidth {
             lines.removeFirst()
             sizes.removeFirst()
         }
+        let dotHeight: CGFloat = showIndexDot ? 7 : 0
         while lines.count > 1, sizes.last!.width > maxWidth
-            || sizes.reduce(0, { $0 + $1.height }) + CGFloat(sizes.count - 1) * 2 > maxHeight
+            || dotHeight + sizes.reduce(0, { $0 + $1.height }) + CGFloat(sizes.count - 1) * 2 > maxHeight
         {
             lines.removeLast()
             sizes.removeLast()
         }
-        guard sizes[0].width <= maxWidth else { return }
+        guard let firstSize = sizes.first, firstSize.width <= maxWidth else { return }
 
-        let totalHeight = sizes.reduce(0) { $0 + $1.height } + CGFloat(sizes.count - 1) * 2
+        let totalHeight = dotHeight + sizes.reduce(0) { $0 + $1.height } + CGFloat(sizes.count - 1) * 2
         var y = layout.center.y - totalHeight / 2
+
+        if showIndexDot {
+            let dotR: CGFloat = 2.4
+            let dotRect = CGRect(
+                x: layout.center.x - dotR,
+                y: y + 1.0,
+                width: dotR * 2,
+                height: dotR * 2
+            )
+            context.fill(Path(ellipseIn: dotRect), with: .color(vermilion))
+            y += dotHeight
+        }
+
         for (line, size) in zip(lines, sizes) {
             context.draw(line, at: CGPoint(x: layout.center.x, y: y + size.height / 2))
             y += size.height + 2
         }
+    }
+
+    private static func truncatedLabel(
+        _ text: String,
+        maxWidth: CGFloat,
+        font: Font,
+        in context: GraphicsContext
+    ) -> String {
+        let unbounded = CGSize(width: CGFloat.greatestFiniteMagnitude, height: 40)
+        if context.resolve(Text(text).font(font)).measure(in: unbounded).width <= maxWidth {
+            return text
+        }
+        var chars = Array(text)
+        while chars.count > 2 {
+            chars.removeLast()
+            let candidate = String(chars) + "…"
+            if context.resolve(Text(candidate).font(font)).measure(in: unbounded).width <= maxWidth {
+                return candidate
+            }
+        }
+        return text
     }
 }
