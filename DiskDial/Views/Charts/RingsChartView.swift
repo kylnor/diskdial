@@ -390,34 +390,39 @@ struct RingsChartView: View {
     }
 
     private func handleScrollWheel(_ event: NSEvent) -> NSEvent? {
-        guard isPointerInside, !isTransitioning else { return event }
         if let windowNumber, event.windowNumber != windowNumber { return event }
 
         let now = monotonicNow
 
-        // Suppress macOS native trackpad momentum after launching our custom safe-tumbler flywheel coast.
-        if event.hasPreciseScrollingDeltas && !event.momentumPhase.isEmpty {
-            if suppressingNativeMomentum {
-                if event.momentumPhase == .ended || event.momentumPhase == .cancelled {
-                    suppressingNativeMomentum = false
-                }
-                return nil
-            }
-            // If native momentum arrives without a tracked gesture and is vertical, let it scrub gently.
-        }
-
-        // Process trackpad .ended/.cancelled BEFORE the zero-delta guard so release velocity launches cleanly.
+        // Always terminate an owned trackpad gesture even if the pointer left the chart before finger lift.
         if event.hasPreciseScrollingDeltas && (event.phase == .ended || event.phase == .cancelled) {
             if activeGestureOwner == .trackpadScroll {
                 trackpadIdleTask?.cancel()
                 let velocity = velocityTracker.releaseVelocity(at: now)
                 activeGestureOwner = .none
-                suppressingNativeMomentum = true
-                releaseFlywheelCoast(velocity: velocity)
-                return nil
+                if !isTransitioning {
+                    suppressingNativeMomentum = true
+                    releaseFlywheelCoast(velocity: velocity)
+                } else {
+                    suppressingNativeMomentum = false
+                }
+                return isPointerInside ? nil : event
             }
             return event
         }
+
+        // Suppress macOS native trackpad momentum on the chart after launching our custom flywheel coast,
+        // and always clear the suppression flag when native momentum ends even outside the chart.
+        if event.hasPreciseScrollingDeltas && !event.momentumPhase.isEmpty {
+            if suppressingNativeMomentum {
+                if event.momentumPhase == .ended || event.momentumPhase == .cancelled {
+                    suppressingNativeMomentum = false
+                }
+                return isPointerInside ? nil : event
+            }
+        }
+
+        guard isPointerInside, !isTransitioning else { return event }
 
         // Let horizontal two-finger back/forward swipe pass through untouched.
         guard abs(event.scrollingDeltaY) >= abs(event.scrollingDeltaX),
@@ -432,7 +437,7 @@ struct RingsChartView: View {
                 cancelProgrammaticSpin()
                 flywheel.cancelCoast()
                 suppressingNativeMomentum = false
-                activeGestureOwner = event.phase.isEmpty ? .none : .trackpadScroll
+                activeGestureOwner = .trackpadScroll
                 lastDirectInputTime = now
                 velocityTracker.reset()
                 velocityTracker.record(angle: flywheel.visualRotation, at: now)
@@ -444,6 +449,8 @@ struct RingsChartView: View {
 
             if event.phase.isEmpty {
                 schedulePhaseLessTrackpadRelease()
+            } else {
+                trackpadIdleTask?.cancel()
             }
             return nil
         } else {
@@ -474,8 +481,9 @@ struct RingsChartView: View {
         trackpadIdleTask?.cancel()
         trackpadIdleTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(85))
-            guard !Task.isCancelled, activeGestureOwner == .none else { return }
+            guard !Task.isCancelled, activeGestureOwner == .trackpadScroll else { return }
             let velocity = velocityTracker.releaseVelocity(at: monotonicNow)
+            activeGestureOwner = .none
             releaseFlywheelCoast(velocity: velocity)
         }
     }
