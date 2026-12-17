@@ -238,6 +238,13 @@ enum RelatedFiles {
         }
     }
 
+    /// Two spellings can lead to one item: through a link, through /private, or in another letter case.
+    static func isSameItem(_ first: String, _ second: String) -> Bool {
+        var one = stat(), two = stat()
+        guard stat(first, &one) == 0, stat(second, &two) == 0 else { return first == second }
+        return one.st_dev == two.st_dev && one.st_ino == two.st_ino
+    }
+
     /// Names come out of the app's own files. One like "../Documents" must not lead out of the Library.
     private static func isPlainName(_ name: String) -> Bool {
         !name.isEmpty && !name.contains("/") && !name.contains("\0") && !name.hasPrefix(".")
@@ -268,13 +275,14 @@ enum RelatedFiles {
     }
 
     private static func installedCopy(bundleID: String, besides appPath: String) -> String? {
-        let own = (appPath as NSString).standardizingPath
+        let own = URL(fileURLWithPath: appPath).resolvingSymlinksInPath().path
         return NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID)
             .map(\.standardizedFileURL.path)
             .first { path in
-                path != own
-                    && !path.hasPrefix(own + "/")
+                !isSameItem(path, appPath)
+                    && !URL(fileURLWithPath: path).resolvingSymlinksInPath().path.hasPrefix(own + "/")
                     && !path.contains("/.Trash/")
+                    && !path.contains("/.Trashes/")
                     && FileManager.default.fileExists(atPath: path)
             }
     }
@@ -326,16 +334,17 @@ enum RelatedFiles {
         return children(of: directory).compactMap { child -> String? in
             guard child.hasSuffix(".plist") else { return nil }
             let path = "\(directory)/\(child)"
-            if owned.contains(String(child.dropLast(6))) { return path }
+            let hasOwnName = owned.contains(String(child.dropLast(6)))
             guard let data = FileManager.default.contents(atPath: path),
                   let plist = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
-            else { return nil }
+            else { return hasOwnName ? path : nil }
             let associated: [String] = (plist["AssociatedBundleIdentifiers"] as? [String])
                 ?? (plist["AssociatedBundleIdentifiers"] as? String).map { [$0] } ?? []
-            if associated.contains(where: owned.contains) { return path }
             let program = (plist["Program"] as? String) ?? (plist["ProgramArguments"] as? [String])?.first
             if let program, program.hasPrefix(bundlePrefix) { return path }
-            return nil
+            // One updater can serve several apps. It stays while it names any other app.
+            guard associated.allSatisfy(owned.contains) else { return nil }
+            return hasOwnName || !associated.isEmpty ? path : nil
         }
     }
 

@@ -62,7 +62,7 @@ final class AppUninstall: Identifiable {
               item.path != Bundle.main.bundlePath,
               !ProtectedPaths.isProtected(item.path) else { return false }
         let folders = (item.path as NSString).deletingLastPathComponent.split(separator: "/")
-        guard !folders.contains(where: { $0.lowercased().hasSuffix(".app") || $0 == ".Trash" }) else { return false }
+        guard !folders.contains(where: { $0.lowercased().hasSuffix(".app") || $0 == ".Trash" || $0 == ".Trashes" }) else { return false }
         return FileManager.default.fileExists(atPath: item.path + "/Contents/Info.plist")
     }
 
@@ -107,7 +107,8 @@ final class AppUninstall: Identifiable {
         var outcome = Outcome()
         for file in targets {
             // Quitting can make an app clean up after itself.
-            guard (try? FileManager.default.attributesOfItem(atPath: file.path)) != nil else { continue }
+            var info = stat()
+            if lstat(file.path, &info) != 0, errno == ENOENT { continue }
             if let reason = await move(file) {
                 outcome.failures.append(Failure(name: file.name, path: file.path, reason: reason))
                 guard file.path != app.path else {
@@ -137,10 +138,9 @@ final class AppUninstall: Identifiable {
     }
 
     static func isOpen(bundleID: String?, appPath: String) -> Bool {
-        let own = (appPath as NSString).standardizingPath
-        return NSWorkspace.shared.runningApplications.contains { running in
+        NSWorkspace.shared.runningApplications.contains { running in
             guard !running.isTerminated else { return false }
-            if let path = running.bundleURL?.standardizedFileURL.path { return path == own }
+            if let path = running.bundleURL?.path { return RelatedFiles.isSameItem(path, appPath) }
             return bundleID != nil && running.bundleIdentifier == bundleID
         }
     }

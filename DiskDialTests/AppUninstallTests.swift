@@ -62,6 +62,25 @@ struct AppUninstallTests {
         #expect(outcome.movedPaths == [app, cache, settings])
     }
 
+    @Test("a file that went away by itself is neither moved nor a failure, and a second click does nothing")
+    func alreadyGone() async throws {
+        let mac = try FakeMac()
+        defer { mac.remove() }
+        let app = try mac.app()
+        let cache = try mac.folder("Home/Library/Caches/\(id)")
+        let trash = try FakeTrash(mac)
+        let model = uninstall(app, on: mac, trash: trash)
+        await model.look()
+        try FileManager.default.removeItem(atPath: cache)
+        async let first: Void = model.moveToTrash()
+        async let second: Void = model.moveToTrash()
+        _ = await (first, second)
+        #expect(trash.moved.withLock { $0 } == [app])
+        guard case .finished(let outcome) = model.step else { Issue.record("did not finish"); return }
+        #expect(outcome.failures.isEmpty)
+        #expect(outcome.movedPaths == [app])
+    }
+
     @Test("moves a personal folder only after you tick it")
     func tickPersonal() async throws {
         let mac = try FakeMac()

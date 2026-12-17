@@ -301,12 +301,14 @@ private struct UninstallResult: View {
     let uninstall: AppUninstall
     let outcome: AppUninstall.Outcome
 
+    private var nothingMoved: Bool { outcome.appStayed || (outcome.movedPaths.isEmpty && !outcome.failures.isEmpty) }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 10) {
-                Image(systemName: outcome.appStayed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                Image(systemName: nothingMoved ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                     .font(.system(size: 40))
-                    .foregroundStyle(outcome.appStayed ? .orange : .green)
+                    .foregroundStyle(nothingMoved ? .orange : .green)
                     .accessibilityHidden(true)
                 Group {
                     if outcome.appStayed {

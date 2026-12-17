@@ -206,6 +206,34 @@ struct RelatedFilesTests {
         ])
     }
 
+    @Test("a background helper that also serves another app stays")
+    func sharedLaunchAgent() throws {
+        let mac = try FakeMac()
+        defer { mac.remove() }
+        let app = try mac.app()
+        let agents = "Home/Library/LaunchAgents"
+        let both = ["com.example.sketchy", "com.example.painter"]
+        try mac.plist("\(agents)/updater.plist", ["AssociatedBundleIdentifiers": both, "Program": "/usr/bin/true"])
+        try mac.plist("\(agents)/com.example.sketchy.plist", ["AssociatedBundleIdentifiers": both, "Program": "/usr/bin/true"])
+        try mac.plist("\(agents)/inside.plist", ["AssociatedBundleIdentifiers": both, "Program": app + "/Contents/MacOS/sync"])
+        #expect(mac.found(app) == ["\(agents)/inside.plist": .launchAgent])
+    }
+
+    @Test("knows one app by every path that leads to it")
+    func sameItem() throws {
+        let mac = try FakeMac()
+        defer { mac.remove() }
+        let app = try mac.app()
+        let other = try mac.app("Applications/Painter.app", id: "com.example.painter")
+        let link = mac.root.appendingPathComponent("Linked").path
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: mac.root.path + "/Applications")
+        #expect(RelatedFiles.isSameItem(app, app))
+        #expect(RelatedFiles.isSameItem(link + "/Sketchy.app", app))
+        #expect(!RelatedFiles.isSameItem(other, app))
+        #expect(RelatedFiles.isSameItem("/nowhere/A.app", "/nowhere/A.app"))
+        #expect(!RelatedFiles.isSameItem("/nowhere/A.app", app))
+    }
+
     @Test("what needs an administrator is named and kept apart")
     func restricted() throws {
         let mac = try FakeMac()
