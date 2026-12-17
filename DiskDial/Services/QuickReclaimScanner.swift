@@ -325,7 +325,7 @@ enum QuickReclaimScanner {
                 return .reviewFirst
             }
             return nil
-        case .unknown:
+        case .installedSoftware, .unknown:
             return nil
         }
     }

@@ -13,11 +13,12 @@ struct PathContext: Hashable, Sendable {
 enum ExplanationConfidence: String, Sendable { case known, guess, unknown }
 
 enum DeletionImpact: String, Sendable {
-    case usuallyRecreated, mayContainUserData, systemManaged, unknown
+    case usuallyRecreated, mayContainUserData, installedSoftware, systemManaged, unknown
     var label: String {
         switch self {
         case .usuallyRecreated: String(localized: "Usually recreated")
         case .mayContainUserData: String(localized: "May contain user data")
+        case .installedSoftware: String(localized: "Installed software")
         case .systemManaged: String(localized: "System-managed")
         case .unknown: String(localized: "Unknown consequences")
         }
@@ -51,7 +52,12 @@ enum KnownPathMatcher {
     }
 
     static func match(path: String, context: PathContext) -> KnownPathEntry? {
-        KnownLocations(context: context).entry(at: path) ?? projectFolder(path: path, context: context)
+        match(path: path, context: context, locations: KnownLocations(context: context))
+    }
+
+    /// For checking many paths: `locations` is the same for all of them, only the project markers differ.
+    static func match(path: String, context: PathContext, locations: KnownLocations) -> KnownPathEntry? {
+        locations.entry(at: path) ?? projectFolder(path: path, context: context)
     }
 
     /// Only exact, distinctive tool directory names. Generic cache/tmp/dist names do not qualify.

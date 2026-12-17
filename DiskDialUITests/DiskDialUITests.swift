@@ -58,8 +58,9 @@ final class DiskDialUITests: XCTestCase {
         XCTAssertTrue(sibling.waitForExistence(timeout: 10))
         let button = row.buttons["whatIsThisButton"]
         XCTAssertTrue(button.exists)
-        let strip = app.descendants(matching: .any).matching(identifier: "selectedItemExplanationStrip").firstMatch
-        XCTAssertFalse(strip.exists)
+        let details = app.descendants(matching: .any).matching(identifier: "detailsDrawer").firstMatch
+        XCTAssertTrue(details.waitForExistence(timeout: 10))
+        XCTAssertFalse(row.isSelected)
         button.click()
         XCTAssertTrue(app.staticTexts["What is this?"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Newest file change"].waitForExistence(timeout: 10))
@@ -67,7 +68,7 @@ final class DiskDialUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Latest recorded open"].isHittable, "Activity should be visible without scrolling past a compressed popover")
         capture(app, name: "DiskDial-What-Is-This")
         app.buttons["Close explanation"].click()
-        XCTAssertFalse(strip.exists, "Explanation must not change row selection")
+        XCTAssertFalse(row.isSelected, "Explanation must not change row selection")
         XCTAssertTrue(app.staticTexts["Drop files to collect"].exists, "Collector must stay empty")
         XCTAssertTrue(row.exists, "Explanation must leave the original folder row in the list")
         XCTAssertTrue(sibling.exists, "Explanation must not navigate away from the sibling file")

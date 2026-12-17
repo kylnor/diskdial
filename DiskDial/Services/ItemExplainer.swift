@@ -61,7 +61,7 @@ final class ItemExplainer {
     func explain(_ metadata: ItemMetadata) async -> ItemExplanation {
         guard !Task.isCancelled else { return .unknown }
         if let cached = cache[metadata.cacheKey] { return cached }
-        if let entry = KnownPathMatcher.match(path: metadata.item.path, context: metadata.context) {
+        if let entry = Self.recognized(metadata) {
             let answer = ItemExplanation(whatItIs: entry.explanation, creator: entry.creator,
                 deletionNote: entry.deletionNote, impact: entry.impact, confidence: .known,
                 matchedByName: entry.matchedByName)
@@ -75,6 +75,14 @@ final class ItemExplainer {
             deletionNote: ItemExplanation.unknown.deletionNote, impact: .unknown, confidence: .guess)
         remember(answer, for: metadata.cacheKey)
         return answer
+    }
+
+    private static func recognized(_ metadata: ItemMetadata) -> KnownPathEntry? {
+        let path = metadata.item.path
+        if let entry = KnownPathMatcher.match(path: path, context: metadata.context) { return entry }
+        guard let guide = FolderGuide(context: metadata.context) else { return nil }
+        return guide.entry(at: path, isDirectory: metadata.item.kind == "directory", contents: metadata.contents)
+            ?? guide.inherited(at: path)
     }
 
     private func remember(_ answer: ItemExplanation, for key: String) {

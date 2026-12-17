@@ -11,3 +11,5 @@ SSH scans display a server badge, host, and root path alongside live progress, c
 Scan errors and exclusions are coverage gaps, never evidence that a directory is empty. Cancelled/disconnected scans remain visibly incomplete and cannot authorize remote cleanup.
 
 A single selected folder previews its contents in the chart without navigating the file list. Opening the folder still navigates. Multi-selection stays available for cleanup; the chart returns to the current location when there is no single selected folder.
+
+Two drawers sit under the file list. Details names the selected item, or the folder on screen, says what it is and whether it can go, then lists what is inside with a plain meaning for each row. Its height follows the window, never the text. Safe to clear has its own bar below and is always present, also while scanning and when there is nothing to clear. The two use one header height, so opening, selecting or scanning never shifts the dial. A row in Details selects that item in the list. Details never calls an unrecognized folder safe.

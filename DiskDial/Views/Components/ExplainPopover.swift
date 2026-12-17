@@ -102,10 +102,10 @@ struct ExplainPopover: View {
                     .background(confidenceTint(answer.confidence).opacity(0.14), in: Capsule())
                 Text(answer.impact.label)
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(impactTint(answer.impact))
+                    .foregroundStyle(answer.impact.tint)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
-                    .background(impactTint(answer.impact).opacity(0.14), in: Capsule())
+                    .background(answer.impact.tint.opacity(0.14), in: Capsule())
                 if answer.matchedByName {
                     Text("By folder name")
                         .font(.caption)
@@ -264,15 +264,6 @@ struct ExplainPopover: View {
         switch confidence {
         case .known: .teal
         case .guess: .indigo
-        case .unknown: .secondary
-        }
-    }
-
-    private func impactTint(_ impact: DeletionImpact) -> Color {
-        switch impact {
-        case .usuallyRecreated: .green
-        case .mayContainUserData: .orange
-        case .systemManaged: .blue
         case .unknown: .secondary
         }
     }

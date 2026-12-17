@@ -23,6 +23,8 @@ struct ItemMetadata: Hashable, Sendable {
     let modificationDate: Date?
     let owningApp: String?
     let revision: UUID
+    /// Which of `FolderGuide.markers` the folder holds.
+    var contents: Set<String> = []
 
     var cacheKey: String { "\(revision)|\(context)|\(item.path)|\(item.allocatedSize)|\(modificationDate?.timeIntervalSince1970 ?? 0)" }
 }
