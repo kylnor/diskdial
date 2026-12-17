@@ -45,6 +45,7 @@ struct DiskAnalysisView: View {
     @State private var listWidth: CGFloat = 0
     @State private var columnHeight: CGFloat = 600
     @State private var isReclaimExpanded = false
+    @State private var uninstall: AppUninstall?
     @AppStorage("details_drawer_visible") private var showDetails = true
 
     init(
@@ -102,9 +103,7 @@ struct DiskAnalysisView: View {
             }
         }
         .onAppear {
-            collector.knownSize = { [analyzer] path in
-                analyzer.isScanning ? nil : analyzer.size(ofPath: path)
-            }
+            collector.knownSize = knownSize
             if keyMonitor == nil {
                 keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                     handleKey(event)
@@ -208,6 +207,9 @@ struct DiskAnalysisView: View {
             history.didNavigate(to: newPath)
             currentPath = newPath
         }
+        .sheet(item: $uninstall) { uninstall in
+            UninstallSheet(uninstall: uninstall, knownSize: knownSize, onMoved: handleUninstalled)
+        }
         .background(WindowNumberReader { windowNumber = $0 })
         .environment(collector)
         .environment(metadataStore)
@@ -265,7 +267,8 @@ struct DiskAnalysisView: View {
                     isScanning: analyzer.isScanning,
                     contentHeight: detailsHeight,
                     isExpanded: $showDetails,
-                    onSelect: selectFromDetails
+                    onSelect: selectFromDetails,
+                    onUninstall: { uninstall = AppUninstall(app: CollectedFile($0)) }
                 )
                 Divider()
                 QuickReclaimDrawer(
@@ -583,6 +586,21 @@ struct DiskAnalysisView: View {
         }
         analyzer.removeQuickReclaimItem(path: item.path)
         refresh()
+    }
+
+    private var knownSize: @MainActor (String) -> Int64? {
+        { [analyzer] path in analyzer.isScanning ? nil : analyzer.size(ofPath: path) }
+    }
+
+    private func handleUninstalled(_ paths: Set<String>) {
+        collector.forget(paths)
+        dialHighlightPath = nil
+        metadataStore.removeAll()
+        // The app's own folder can be the one on screen, and it is gone now.
+        let gone = paths.filter { currentPath == $0 || currentPath.hasPrefix($0 + "/") }.min { $0.count < $1.count }
+        var place = gone.map { ($0 as NSString).deletingLastPathComponent } ?? currentPath
+        if gone != nil, !place.hasPrefix(rootPath) { place = rootPath }
+        Task { await analyzer.scanDirectory(rootPath, stayingAt: place) }
     }
 
     private func rescanFromTop() {

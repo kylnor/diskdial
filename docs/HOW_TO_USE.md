@@ -46,7 +46,18 @@ DiskDial never deletes automatically.
 - **Local files:** Drag items into the Collector bar at the bottom right (or select them and press the collect shortcut), review the list, and move them to the Trash. The same bar also offers **Permanently Delete**, which asks first and cannot be undone.
 - **Remote SSH files:** Select items, open cleanup review, inspect the exact paths, and type the SSH hostname to confirm. Remote deletion is permanent (there is no remote Trash). DiskDial validates the scanned identity of every selected descendant before deleting anything; changed files, remounted roots, or scan coverage gaps block cleanup.
 
-## 6. Connect over SSH
+## 6. Uninstall an app
+
+Select an app and click **Uninstall…** in Details. One window lists the app and the files that belong to it, each with its size.
+
+- **Checked:** the app, its caches, settings, logs and background helpers.
+- **Not checked:** folders that might hold your own work, such as Application Support, containers, web data and app scripts. Look inside, then decide.
+- **Staying on your Mac:** files that need an administrator password. DiskDial lists them and leaves them alone. If the app itself needs one, drag it to the Trash in Finder.
+- If the app is open, quit it first. If another copy of the app is installed, its files stay.
+
+Everything you keep checked goes to the Trash, so you can put it back. The app goes first: if it can't be moved, nothing else is touched.
+
+## 7. Connect over SSH
 
 1. Connect to the server once in Terminal so OpenSSH verifies and records its host key. DiskDial runs with `StrictHostKeyChecking=yes` and `BatchMode=yes` and never accepts unknown host keys automatically.
 2. In DiskDial, click **Connect over SSH**, enter your SSH config alias or `user@hostname`, and pick a starting folder such as `~` or `/home/user`.

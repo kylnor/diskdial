@@ -6,6 +6,8 @@ import SwiftUI
 extension DiskAnalysisView {
     func handleKey(_ event: NSEvent) -> NSEvent? {
         guard !event.isARepeat || isRepeatable(event) else { return event }
+        // A sheet's own keys must not move or collect anything in the list behind it.
+        if event.window?.isSheet == true { return event }
         if event.window?.firstResponder is NSTextView { return event }
         let inPreviewPanel = event.window is QLPreviewPanel
         if inPreviewPanel, !keyMatchesQuickLook(event) { return event }
