@@ -55,7 +55,7 @@ struct QuickReclaimTests {
         let target = tree.addNode(name: "target", parent: rust, size: 0, isDirectory: true)
         tree.addNode(name: "bin", parent: target, size: 400_000_000, isDirectory: false)
 
-        // ~/Projects/swiftapp/build (300 MB) with sibling Package.swift -> matched
+        // ~/Projects/swiftapp/build (300 MB) with sibling Package.swift -> review first
         let swiftApp = tree.addNode(name: "swiftapp", parent: projects, size: 0, isDirectory: true)
         tree.addNode(name: "Package.swift", parent: swiftApp, size: 500, isDirectory: false)
         let buildDir = tree.addNode(name: "build", parent: swiftApp, size: 0, isDirectory: true)
@@ -85,7 +85,7 @@ struct QuickReclaimTests {
         #expect(!regenPaths.contains("\(home)/.gradle"))
         #expect(regenPaths.contains("\(home)/Projects/web/node_modules"))
         #expect(regenPaths.contains("\(home)/Projects/rust/target"))
-        #expect(regenPaths.contains("\(home)/Projects/swiftapp/build"))
+        #expect(reviewPaths.contains("\(home)/Projects/swiftapp/build"))
         #expect(!regenPaths.contains("\(home)/Projects/web/node_modules/node_modules"))
 
         #expect(reviewPaths.contains("\(home)/Library/Developer/Xcode/Archives"))
@@ -151,6 +151,10 @@ struct QuickReclaimTests {
         "/Users/tester/.codex/plugins/tool/node_modules/pkg.js",
         "/Users/tester/Library/Application Support/Tool/node_modules/pkg.js",
         "/Volumes/Clone/Applications/Asana.app/Contents/node_modules/pkg.js",
+        "/Volumes/Clone/opt/mycli/node_modules/pkg.js",
+        "/Volumes/Clone/usr/local/lib/node_modules/npm/index.js",
+        "/Volumes/Clone/Library/Tool/node_modules/pkg.js",
+        "/Volumes/Clone/Users/tester/Library/Tool/node_modules/pkg.js",
         "/Users/other/Projects/web/node_modules/pkg.js",
     ])
     func installedSoftwareIsLeftAlone(file: String) {
@@ -173,8 +177,9 @@ struct QuickReclaimTests {
         (".gradle", "settings.gradle.kts", .regeneratesAutomatically),
         ("__pycache__", "main.py", .regeneratesAutomatically),
         ("target", "Cargo.toml", .regeneratesAutomatically),
-        ("build", "Package.swift", .regeneratesAutomatically),
-        ("build", "App.xcodeproj", .regeneratesAutomatically),
+        ("build", "Package.swift", .reviewFirst),
+        ("build", "build.gradle", .reviewFirst),
+        ("build", "App.xcodeproj/project.pbxproj", .reviewFirst),
         ("build", "Makefile", .reviewFirst),
         (".venv", "pyproject.toml", .reviewFirst),
         ("venv", "requirements.txt", .reviewFirst),
@@ -191,6 +196,16 @@ struct QuickReclaimTests {
         )
         #expect(real.items.map(\.path) == ["\(project)/\(folder)"])
         #expect(real.items.first?.tier == tier)
+    }
+
+    @Test("a folder named like a project file proves nothing")
+    func folderIsNotEvidence() {
+        let project = "/Users/tester/Projects/thing"
+        let report = QuickReclaimScanner.scan(tree: makeTree(files: [
+            "\(project)/node_modules/a.js", "\(project)/package.json/notes.txt",
+            "\(project)/build/release.sh", "\(project)/Makefile/notes.txt",
+        ]), home: "/Users/tester")
+        #expect(report.items.isEmpty)
     }
 
     @Test("finds projects on other disks")

@@ -356,6 +356,42 @@ struct CollectorTests {
         #expect(collector.items.map(\.path) == [late.path])
     }
 
+    @Test("an item taken out and put back while deleting is not deleted", arguments: [false, true])
+    func deleteAllIgnoresItemsPutBack(withUndo: Bool) async throws {
+        let root = try makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let first = try makeFile("first.bin", in: root)
+        let putBack = try makeFile("putback.bin", in: root)
+
+        let started = AsyncStream<Void>.makeStream()
+        let gate = DispatchSemaphore(value: 0)
+        let collector = Collector(trasher: { url in
+            started.continuation.finish()
+            gate.wait()
+            try FileManager.default.removeItem(at: url)
+        })
+        collector.add([first, putBack])
+        let deletion = Task { await collector.deleteAll(.trash) }
+        for await _ in started.stream {}
+
+        collector.remove(putBack)
+        if withUndo { collector.undo() } else { collector.add(putBack) }
+        #expect(collector.contains(path: putBack.path))
+        // Two signals, so a wrong deletion fails the checks below instead of hanging.
+        gate.signal()
+        gate.signal()
+        let result = await deletion.value
+
+        #expect(result.deletedCount == 1)
+        #expect(FileManager.default.fileExists(atPath: putBack.path))
+        #expect(collector.items.map(\.path) == [putBack.path])
+
+        // A new run is a new confirmation.
+        gate.signal()
+        #expect(await collector.deleteAll(.trash).deletedCount == 1)
+        #expect(collector.isEmpty)
+    }
+
     @Test("deleteAll defaults to permanent deletion and never calls the trasher")
     func deleteAllDefaultSkipsTrasher() async throws {
         let root = try makeTempRoot()

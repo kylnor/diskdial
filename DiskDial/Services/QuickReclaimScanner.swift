@@ -80,12 +80,10 @@ enum QuickReclaimScanner {
         "/library/application support/mobilesync/backup",
     ]
 
-    /// Tools that own the `build` folder beside their manifest and recreate all of it.
-    private static let ownedBuildManifests: Set<String> = [
+    /// Projects where a `build` folder is usually output. People also keep hand-written scripts in one,
+    /// so it is always offered for review first.
+    private static let buildManifests: Set<String> = [
         "package.swift", "build.gradle", "build.gradle.kts",
-    ]
-    /// Projects where a `build` folder is usually output but can also hold hand-written files.
-    private static let looseBuildManifests: Set<String> = [
         "cmakelists.txt", "makefile", "pyproject.toml", "setup.py", "meson.build",
     ]
 
@@ -186,15 +184,15 @@ enum QuickReclaimScanner {
                 // Recognize `build` directory when a sibling build manifest exists.
                 if name.lowercased() == "build",
                    isProjectLocation(lowerPath, normalizedHome: normalizedHome),
-                   let tier = buildFolderTier(siblings: siblingNames) {
+                   hasBuildManifest(siblings: siblingNames) {
                     found.append(QuickReclaimItem(
                         name: name,
                         path: fullPath,
                         size: size,
                         isDirectory: true,
-                        tier: tier,
+                        tier: .reviewFirst,
                         category: String(localized: "Build output"),
-                        deletionNote: String(localized: "Generated build output inside a project. Your build tool recreates this on the next compile.")
+                        deletionNote: String(localized: "This data is commonly recreated by the tool, but local edits, environment setup or configuration stored here may be lost.")
                     ))
                     continue
                 }
@@ -287,7 +285,7 @@ enum QuickReclaimScanner {
             guard !relative.hasPrefix("/library/") else { return false }
         } else if lowerPath.hasPrefix("/volumes/") {
             relative = lowerPath[...]
-            guard !relative.contains("/library/application support/") else { return false }
+            guard !relative.contains("/library/") else { return false }
         } else {
             return false
         }
@@ -325,22 +323,24 @@ enum QuickReclaimScanner {
         }
     }
 
+    /// Names beside the node. Folders are left out, except Xcode's, which are folders themselves.
     private static func siblingFileNames(of nodeID: FileTree.NodeID, in tree: FileTree) -> Set<String> {
         let parent = tree.parent(of: nodeID)
         guard parent != FileTree.noNode else { return [] }
         var names = Set<String>()
         for sibling in tree.children(of: parent) where sibling != nodeID {
-            names.insert(tree.name(of: sibling).lowercased())
+            let name = tree.name(of: sibling).lowercased()
+            if tree.observedKind(of: sibling) != .directory || isXcodeContainer(name) { names.insert(name) }
         }
         return names
     }
 
-    private static func buildFolderTier(siblings: Set<String>) -> ReclaimTier? {
-        if !siblings.isDisjoint(with: ownedBuildManifests)
-            || siblings.contains(where: { $0.hasSuffix(".xcodeproj") || $0.hasSuffix(".xcworkspace") }) {
-            return .regeneratesAutomatically
-        }
-        return siblings.isDisjoint(with: looseBuildManifests) ? nil : .reviewFirst
+    private static func hasBuildManifest(siblings: Set<String>) -> Bool {
+        !siblings.isDisjoint(with: buildManifests) || siblings.contains(where: isXcodeContainer)
+    }
+
+    private static func isXcodeContainer(_ lowerName: String) -> Bool {
+        lowerName.hasSuffix(".xcodeproj") || lowerName.hasSuffix(".xcworkspace")
     }
 
     private static func isDirectChild(_ lowerPath: String, of lowerParent: String) -> Bool {

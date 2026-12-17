@@ -41,10 +41,11 @@ struct KnownPathMatcherTests {
     }
     @Test("a tool folder inside installed software is never called recreatable")
     func installedSoftware() {
-        for path in ["/Applications/Asana.app/Contents/node_modules", "~/Applications/X.app/Contents/node_modules/a.js", "/opt/homebrew/lib/node_modules", "/usr/local/lib/node_modules/npm"] {
+        for path in ["/Applications/Asana.app/Contents/node_modules", "~/Applications/X.app/Contents/node_modules/a.js", "/opt/homebrew/lib/node_modules", "/usr/local/lib/node_modules/npm", "/Volumes/Clone/opt/mycli/node_modules"] {
             #expect(KnownPathMatcher.match(path: path, context: mac) == nil, "\(path)")
         }
         #expect(KnownPathMatcher.match(path: "~/Projects/mysite.app/node_modules", context: mac) != nil)
+        #expect(KnownPathMatcher.match(path: "/Volumes/Work/site/node_modules", context: mac) != nil)
         #expect(KnownPathMatcher.match(path: "~/Projects/ruby/.bundle/node_modules", context: mac) != nil)
         #expect(KnownPathMatcher.match(path: "/usr/lib/node_modules", context: linux) == nil)
     }

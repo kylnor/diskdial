@@ -71,6 +71,10 @@ final class DiskAnalyzer {
         if !ScanAccess.isSandboxed && path == "/" && !FullDiskAccess.isGranted {
             needsFullDiskAccess = true
             rootItems = []
+            // The cancelled scan belongs to an older generation and no longer clears these itself.
+            isScanning = false
+            isSearchRunning = false
+            scanStartDate = nil
             return
         }
 

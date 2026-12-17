@@ -135,9 +135,11 @@ enum KnownPathMatcher {
         "appex", "bundle", "framework", "kext", "plugin", "xpc",
     ]
 
-    /// Whether the path sits in a system-wide install folder or below a macOS bundle.
+    /// Whether the path sits in a system-wide install folder, on this disk or a mounted one, or below a macOS bundle.
     static func isInsideInstalledSoftware(_ path: String) -> Bool {
-        let lower = path.lowercased()
+        var lower = path.lowercased()
+        let parts = lower.split(separator: "/")
+        if parts.count > 2, parts[0] == "volumes" { lower = "/" + parts.dropFirst(2).joined(separator: "/") }
         if installRoots.contains(where: { lower == $0 || lower.hasPrefix($0 + "/") }) { return true }
         // An app holds "Contents". A folder that is only named after a .app web address does not.
         if lower.contains(".app/contents/") { return true }
