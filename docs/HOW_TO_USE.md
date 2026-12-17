@@ -15,8 +15,9 @@ Scan totals use allocated bytes on disk and deduplicate hard links. APFS snapsho
 The left pane lists files and folders largest first. The right pane renders a machined sunburst dial with 72 rotating degree ticks, a fixed 12 o'clock index pointer, and a tabular monospace hub readout.
 
 - Two-finger scroll vertically or twist on your trackpad over the dial to scrub it smoothly. Major wedges trigger a subtle haptic tick as they cross 12 o'clock.
-- Single-click a folder in the list to preview its contents on the dial, or click any folder wedge directly to expand it with mass-weighted inertia (`~240ms` for light MB folders up to `~550ms` for multi-GB wedges).
-- Click the center hub (or press `Cmd+[` / `Cmd+Up`) to fold smoothly back up one level.
+- Single-click a folder in the list to preview its contents on the dial, or click any folder wedge directly to open it. The wedge catches for a beat, then turns open, and heavier folders take longer.
+- Click the center hub (or press `Cmd+[` / `Cmd+Up`) to unwind back up one level.
+- Click the speaker at the bottom right of the dial to turn the tumbler sound on or off.
 - Press `Space` to Quick Look any local file.
 
 ## 3. Review "Safe to clear"
