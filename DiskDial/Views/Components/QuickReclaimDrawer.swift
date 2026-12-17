@@ -3,18 +3,21 @@ import SwiftUI
 
 struct QuickReclaimDrawer: View {
     let report: QuickReclaimReport
+    /// The list is still being worked out.
+    let isPending: Bool
     let highlightedPath: String?
+    let maxContentHeight: CGFloat
+    @Binding var isExpanded: Bool
     let onFocusItem: (QuickReclaimItem) -> Void
     let onTrashedItem: (QuickReclaimItem) -> Void
 
-    @State private var isExpanded = false
     @State private var trashingPaths = Set<String>()
     @State private var errorMessage: String?
 
     var body: some View {
         VStack(spacing: 0) {
             headerBar
-            if isExpanded {
+            if isExpanded, !report.items.isEmpty {
                 Divider()
                 if let errorMessage {
                     HStack(spacing: 8) {
@@ -54,7 +57,7 @@ struct QuickReclaimDrawer: View {
                     }
                     .padding(10)
                 }
-                .frame(maxHeight: 240)
+                .frame(maxHeight: maxContentHeight)
             }
         }
         .background(.quaternary.opacity(0.28))
@@ -75,34 +78,55 @@ struct QuickReclaimDrawer: View {
             HStack(spacing: 8) {
                 Image(systemName: "dial.medium")
                     .foregroundStyle(.tint)
-                Text(headline.title)
-                    .font(.callout.weight(.semibold))
-                Text(ByteFormatter.formatFileSize(headline.bytes))
-                    .font(.system(.callout, design: .monospaced).weight(.medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.primary)
-                Text(verbatim: "· " + String(localized: "\(headline.count) items"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if headline.reviewCount > 0 {
-                    Text(verbatim: "· " + String(localized: "\(headline.reviewCount) to review"))
+                if report.items.isEmpty {
+                    Text("Safe to clear")
+                        .font(.callout.weight(.semibold))
+                    Text(isPending ? "Scanning…" : "Nothing to clear")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    Spacer()
+                } else {
+                    Group {
+                        Text(headline.title)
+                            .font(.callout.weight(.semibold))
+                        Text(ByteFormatter.formatFileSize(headline.bytes))
+                            .font(.system(.callout, design: .monospaced).weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.primary)
+                    }
+                    .layoutPriority(1)
+                    // In a narrow window the counts go before the title is cut short.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            itemCount
+                            if headline.reviewCount > 0 { reviewCount }
+                        }
+                        itemCount
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    DrawerHeader.Toggle(title: "Review", isExpanded: isExpanded)
+                        .layoutPriority(1)
                 }
-                Spacer()
-                Text(isExpanded ? "Hide" : "Review")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
-                Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
             }
+            .lineLimit(1)
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .frame(height: DrawerHeader.height)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .allowsHitTesting(!report.items.isEmpty)
         .accessibilityIdentifier("quickReclaimToggle")
+    }
+
+    private var itemCount: some View {
+        Text(verbatim: "· " + String(localized: "\(headline.count) items"))
+    }
+
+    private var reviewCount: some View {
+        Text(verbatim: "· " + String(localized: "\(headline.reviewCount) to review"))
     }
 
     private func tierSection(

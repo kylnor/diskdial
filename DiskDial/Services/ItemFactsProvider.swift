@@ -54,8 +54,7 @@ enum ItemFactsProvider {
             }
             facts.regularFiles += 1
             let name = tree.name(of: id)
-            let format = formatGroup(name)
-            facts.formats[format, default: 0] += 1
+            facts.formats[FileGroup(fileName: name).label, default: 0] += 1
             if let modified = date(nanoseconds: tree.modificationNanoseconds(of: id)) {
                 facts.datedFiles += 1
                 facts.newestFileChange = max(facts.newestFileChange ?? modified, modified)
@@ -75,18 +74,7 @@ enum ItemFactsProvider {
             }
         }
         facts.isPartial = facts.isPartial || facts.excluded > 0
-        var markers = Set<String>()
-        var ancestor = node
-        var ancestorCount = 0
-        while ancestor != FileTree.noNode && ancestorCount < tree.nodeCount {
-            ancestorCount += 1
-            if tree.name(of: ancestor) == "target" {
-                let parent = tree.parent(of: ancestor)
-                if parent != FileTree.noNode, tree.child(of: parent, named: "Cargo.toml") != nil { markers.insert("Cargo.toml") }
-            }
-            ancestor = tree.parent(of: ancestor)
-        }
-        return InventoryResult(facts: facts, openingPaths: openingPaths, projectMarkers: markers)
+        return InventoryResult(facts: facts, openingPaths: openingPaths, projectMarkers: projectMarkers(of: node, in: tree))
     }
 
     @concurrent
@@ -96,19 +84,12 @@ enum ItemFactsProvider {
         var modified: Date?
         var kind = item.kind
         var owningApp: String?
+        var contents = Set<String>()
         if let tree = source.tree, let node = tree.nodeID(forPath: item.path, rootPath: source.rootPath) {
             modified = date(nanoseconds: tree.modificationNanoseconds(of: node))
             if tree.observedKind(of: node) == .symlink { kind = "symlink" }
-            var ancestor = node
-            var ancestorCount = 0
-            while ancestor != FileTree.noNode && ancestorCount < tree.nodeCount {
-                ancestorCount += 1
-                if tree.name(of: ancestor) == "target" {
-                    let parent = tree.parent(of: ancestor)
-                    if parent != FileTree.noNode, tree.child(of: parent, named: "Cargo.toml") != nil { context.projectMarkers.insert("Cargo.toml") }
-                }
-                ancestor = tree.parent(of: ancestor)
-            }
+            context.projectMarkers.formUnion(projectMarkers(of: node, in: tree))
+            contents = folderMarkers(of: node, in: tree)
         }
         if !context.isRemote {
             let metadata = reader.attributes(item.path)
@@ -128,7 +109,7 @@ enum ItemFactsProvider {
         }
         let resolved = ExplainedItem(name: item.name, path: item.path, allocatedSize: item.allocatedSize, kind: kind)
         return ItemMetadata(item: resolved, context: context, modificationDate: modified,
-                            owningApp: owningApp, revision: source.revision)
+                            owningApp: owningApp, revision: source.revision, contents: contents)
     }
 
     @concurrent
@@ -163,12 +144,51 @@ enum ItemFactsProvider {
         return stem.unicodeScalars.filter { CharacterSet.letters.contains($0) }.count >= 3 ? stem : nil
     }
 
-    private static func formatGroup(_ name: String) -> String {
-        let ext = (name as NSString).pathExtension.lowercased()
-        if ["jpg", "jpeg", "png", "heic", "heif", "gif", "tif", "tiff", "webp", "avif", "raw", "cr2", "cr3", "nef", "arw", "dng"].contains(ext) { return String(localized: "image files") }
-        if ["mov", "mp4", "m4v", "mkv", "avi", "webm"].contains(ext) { return String(localized: "video files") }
-        if ["mp3", "m4a", "wav", "flac", "aiff", "aac"].contains(ext) { return String(localized: "audio files") }
-        if ["pdf", "doc", "docx", "pages", "txt", "md", "rtf", "xlsx", "numbers", "pptx", "key"].contains(ext) { return String(localized: "documents") }
-        return String(localized: "other files")
+    /// "Cargo.toml" when the item is a "target" folder beside one, or sits inside such a folder.
+    static func projectMarkers(of node: FileTree.NodeID, in tree: FileTree) -> Set<String> {
+        var ancestor = node
+        var ancestorCount = 0
+        while ancestor != FileTree.noNode && ancestorCount < tree.nodeCount {
+            ancestorCount += 1
+            let parent = tree.parent(of: ancestor)
+            if tree.name(of: ancestor) == "target", parent != FileTree.noNode,
+               tree.child(of: parent, named: "Cargo.toml") != nil { return ["Cargo.toml"] }
+            ancestor = parent
+        }
+        return []
+    }
+
+    static func folderMarkers(of node: FileTree.NodeID, in tree: FileTree) -> Set<String> {
+        guard tree.isDirectory(node) else { return [] }
+        return FolderGuide.markers.intersection(tree.children(of: node).lazy.map { tree.name(of: $0) })
+    }
+}
+
+/// The broad kind of a file, judged by its name alone.
+enum FileGroup: CaseIterable, Sendable {
+    case images, videos, audio, documents, other
+
+    private static let byExtension: [String: FileGroup] = {
+        let names: [(FileGroup, [String])] = [
+            (.images, ["jpg", "jpeg", "png", "heic", "heif", "gif", "tif", "tiff", "webp", "avif", "raw", "cr2", "cr3", "nef", "arw", "dng"]),
+            (.videos, ["mov", "mp4", "m4v", "mkv", "avi", "webm"]),
+            (.audio, ["mp3", "m4a", "wav", "flac", "aiff", "aac"]),
+            (.documents, ["pdf", "doc", "docx", "pages", "txt", "md", "rtf", "xlsx", "numbers", "pptx", "key"]),
+        ]
+        return Dictionary(uniqueKeysWithValues: names.flatMap { group, names in names.map { ($0, group) } })
+    }()
+
+    init(fileName: String) {
+        self = Self.byExtension[(fileName as NSString).pathExtension.lowercased()] ?? .other
+    }
+
+    var label: String {
+        switch self {
+        case .images: String(localized: "image files")
+        case .videos: String(localized: "video files")
+        case .audio: String(localized: "audio files")
+        case .documents: String(localized: "documents")
+        case .other: String(localized: "other files")
+        }
     }
 }

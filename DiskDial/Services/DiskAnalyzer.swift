@@ -4,8 +4,8 @@ import Observation
 @MainActor
 @Observable
 final class DiskAnalyzer {
-    private static let maxVisibleChildren = 100
-    private static let minVisibleSize: Int64 = 1_024
+    nonisolated static let maxVisibleChildren = 100
+    nonisolated static let minVisibleSize: Int64 = 1_024
 
     private(set) var rootItems: [FolderItem] = []
     private(set) var chartRoot: ChartItem?
@@ -23,6 +23,7 @@ final class DiskAnalyzer {
     private(set) var displayedTotalBytes: Int64 = 0
     private(set) var displayVersion = 0
     private(set) var quickReclaimReport = QuickReclaimReport.empty
+    private(set) var isBuildingReclaimReport = false
     @ObservationIgnored private var quickReclaimTask: Task<Void, Never>?
 
     private(set) var searchResults: [FolderItem] = []
@@ -169,8 +170,10 @@ final class DiskAnalyzer {
         quickReclaimTask?.cancel()
         guard let tree = scanResult?.tree else {
             quickReclaimReport = .empty
+            isBuildingReclaimReport = false
             return
         }
+        isBuildingReclaimReport = true
         let gen = generation
         let home = UserHome.path
         quickReclaimTask = Task.detached(priority: .utility) {
@@ -179,6 +182,7 @@ final class DiskAnalyzer {
             await MainActor.run { [weak self] in
                 guard let self, self.generation == gen, !Task.isCancelled else { return }
                 self.quickReclaimReport = report
+                self.isBuildingReclaimReport = false
             }
         }
     }
@@ -188,6 +192,7 @@ final class DiskAnalyzer {
         scanTask = nil
         quickReclaimTask?.cancel()
         quickReclaimTask = nil
+        isBuildingReclaimReport = false
     }
 
     @discardableResult

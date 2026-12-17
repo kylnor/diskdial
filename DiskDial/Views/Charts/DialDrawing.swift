@@ -375,7 +375,7 @@ enum DialDrawing {
     ) {
         let maxWidth = outerRadius * 1.54
         let maxHeight = outerRadius * 1.64
-        let unbounded = CGSize(width: CGFloat.greatestFiniteMagnitude, height: 40)
+        let unbounded = CGSize(width: 10_000, height: 40)
 
         var lines: [GraphicsContext.ResolvedText] = []
         let showIndexDot: Bool
@@ -407,7 +407,7 @@ enum DialDrawing {
             showIndexDot = true
             let pct = shareFraction * 100
             let pctText = pct >= 9.95 ? String(format: "%.0f%%", pct) : String(format: "%.1f%%", pct)
-            let subtitle = isFreeSpace ? "\(pctText) free" : pctText
+            let subtitle = isFreeSpace ? String(localized: "\(pctText) free") : pctText
             lines.append(context.resolve(
                 Text(truncatedLabel(name, maxWidth: maxWidth, font: .system(size: 11, weight: .semibold), in: context))
                     .font(.system(size: 11, weight: .semibold))
@@ -468,7 +468,7 @@ enum DialDrawing {
         font: Font,
         in context: GraphicsContext
     ) -> String {
-        let unbounded = CGSize(width: CGFloat.greatestFiniteMagnitude, height: 40)
+        let unbounded = CGSize(width: 10_000, height: 40)
         if context.resolve(Text(text).font(font)).measure(in: unbounded).width <= maxWidth {
             return text
         }

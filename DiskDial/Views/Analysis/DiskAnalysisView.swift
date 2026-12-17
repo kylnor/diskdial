@@ -19,6 +19,8 @@ struct DiskAnalysisView: View {
     @State var history = NavigationHistory()
     @State var pendingFocus: String?
     @State private var restoredSelection: String?
+    /// An item picked in the details. It opens on the dial even though its folder was opened to show it.
+    @State var drilledPath: String?
     @State private var hasInitiallyScanned = false
     @State var searchText = ""
     @State var searchPresented = false
@@ -41,6 +43,9 @@ struct DiskAnalysisView: View {
     @AppStorage(ListScale.defaultsKey) private var listScaleLevel = ListScale.defaultLevel
     @State private var isVolumeRoot = false
     @State private var listWidth: CGFloat = 0
+    @State private var columnHeight: CGFloat = 600
+    @State private var isReclaimExpanded = false
+    @AppStorage("details_drawer_visible") private var showDetails = true
 
     init(
         rootPath: String,
@@ -155,11 +160,15 @@ struct DiskAnalysisView: View {
         }
         .onChange(of: searchText) {
             analyzer.updateSearch(query: searchText, scope: .all)
+            if searchText.isEmpty, let drilledPath, selectedPaths == [drilledPath] {
+                self.drilledPath = nil
+                return
+            }
             selectedPaths.removeAll()
             selectionAnchor = nil
         }
         .onChange(of: selectedPaths) { _, paths in
-            if let highlight = dialHighlightPath, !paths.contains(highlight) {
+            if let highlight = dialHighlightPath, !paths.isEmpty, !paths.contains(highlight) {
                 dialHighlightPath = nil
             }
             let isRestored = restoredSelection.map { paths == [$0] } ?? false
@@ -184,11 +193,12 @@ struct DiskAnalysisView: View {
             if let focus = pendingFocus {
                 pendingFocus = nil
                 if !focus.hasPrefix("::") {
-                    restoredSelection = focus
+                    if focus != drilledPath { restoredSelection = focus }
                     selectedPaths = [focus]
                 }
                 selectionAnchor = focus
             }
+            drilledPath = nil
         }
         .onReceive(NotificationCenter.default.publisher(for: FileDragSource.filesMovedNotification)) { _ in
             refresh()
@@ -247,15 +257,26 @@ struct DiskAnalysisView: View {
                         placement: .toolbar,
                         prompt: "Search"
                     )
-                if !analyzer.isScanning && !analyzer.quickReclaimReport.items.isEmpty {
-                    Divider()
-                    QuickReclaimDrawer(
-                        report: analyzer.quickReclaimReport,
-                        highlightedPath: dialHighlightPath,
-                        onFocusItem: focusQuickReclaimItem,
-                        onTrashedItem: handleTrashedQuickReclaimItem
-                    )
-                }
+                Divider()
+                DetailsDrawer(
+                    subject: detailsSubject,
+                    source: analyzer.explanationSource,
+                    version: analyzer.displayVersion,
+                    isScanning: analyzer.isScanning,
+                    contentHeight: detailsHeight,
+                    isExpanded: $showDetails,
+                    onSelect: selectFromDetails
+                )
+                Divider()
+                QuickReclaimDrawer(
+                    report: analyzer.quickReclaimReport,
+                    isPending: analyzer.isScanning || analyzer.isBuildingReclaimReport,
+                    highlightedPath: dialHighlightPath,
+                    maxContentHeight: min(240, (columnHeight * 0.3).rounded()),
+                    isExpanded: $isReclaimExpanded,
+                    onFocusItem: focusQuickReclaimItem,
+                    onTrashedItem: handleTrashedQuickReclaimItem
+                )
                 ScanStatusBar(
                     isScanning: analyzer.isScanning,
                     phase: analyzer.scanPhase,
@@ -266,11 +287,7 @@ struct DiskAnalysisView: View {
                     itemsScanned: analyzer.itemsScanned,
                     scanStartDate: analyzer.scanStartDate,
                     scanDuration: analyzer.scanDuration
-                ) {
-                    if let selectedItem {
-                        ItemExplanationStrip(item: ExplainedItem(selectedItem))
-                    }
-                }
+                )
             } else if analyzer.isScanning {
                 VStack(spacing: 8) {
                     IndeterminateSpinner(diameter: 18, lineWidth: 2)
@@ -284,6 +301,48 @@ struct DiskAnalysisView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { columnHeight = $0 }
+    }
+
+    private var detailsHeight: CGFloat {
+        let isCramped = isReclaimExpanded && !analyzer.quickReclaimReport.items.isEmpty && columnHeight < 640
+        return isCramped
+            ? max(110, (columnHeight * 0.22).rounded())
+            : min(300, max(150, (columnHeight * 0.36).rounded()))
+    }
+
+    /// The selected item, else what the dial points at, else the folder on screen.
+    private var detailsSubject: DetailsSubject {
+        let selected = selectedPaths.isEmpty ? [] : visibleItems.filter { selectedPaths.contains($0.path) }
+        if selected.count == 1 { return DetailsSubject(item: selected[0]) }
+        if !selected.isEmpty {
+            return group(named: String(localized: "\(selected.count) items"), path: "::selection", members: selected)
+        }
+        if currentPath == HiddenSpaceInfo.sentinelPath || selectionAnchor == HiddenSpaceInfo.sentinelPath {
+            let caches = analyzer.collectablePurgeableFiles().map {
+                FolderItem(name: $0.name, path: $0.path, size: $0.size, isDirectory: $0.isDirectory, itemCount: 0)
+            }
+            return group(named: String(localized: "Caches"), path: HiddenSpaceInfo.sentinelPath, members: caches)
+        }
+        if let dialHighlightPath,
+           let item = analyzer.quickReclaimReport.items.first(where: { $0.path == dialHighlightPath }) {
+            return DetailsSubject(item: FolderItem(
+                name: item.name, path: item.path, size: item.size, isDirectory: item.isDirectory, itemCount: 0
+            ))
+        }
+        return DetailsSubject(item: FolderItem(
+            name: windowTitle, path: currentPath, size: analyzer.displayedTotalBytes, isDirectory: true, itemCount: 0
+        ))
+    }
+
+    private func group(named name: String, path: String, members: [FolderItem]) -> DetailsSubject {
+        DetailsSubject(
+            item: FolderItem(
+                name: name, path: path, size: members.reduce(0) { $0 + $1.size },
+                isDirectory: true, itemCount: members.count
+            ),
+            members: members.sorted { $0.size > $1.size }
+        )
     }
 
     var isSearchActive: Bool {
@@ -405,11 +464,6 @@ struct DiskAnalysisView: View {
         }
     }
 
-    private var selectedItem: FolderItem? {
-        guard selectedPaths.count == 1 else { return nil }
-        return visibleItems.first { selectedPaths.contains($0.path) && !$0.path.hasPrefix("::") }
-    }
-
     /// The dial's size depends only on this pane. Nothing that comes and goes may share its column.
     @ViewBuilder
     private var inspectorPane: some View {
@@ -423,6 +477,7 @@ struct DiskAnalysisView: View {
                         isLive: analyzer.isScanning,
                         onSelectDirectory: { navigateLeavingSearch(to: $0) },
                         onSelectCenter: {
+                            dialHighlightPath = nil
                             if chartRoot.path != currentPath {
                                 selectedPaths.removeAll()
                                 selectionAnchor = nil
@@ -531,6 +586,7 @@ struct DiskAnalysisView: View {
     }
 
     private func rescanFromTop() {
+        dialHighlightPath = nil
         metadataStore.removeAll()
         history.reset()
         currentPath = rootPath

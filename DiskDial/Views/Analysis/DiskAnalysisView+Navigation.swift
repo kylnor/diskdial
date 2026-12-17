@@ -247,6 +247,19 @@ extension DiskAnalysisView {
         }
     }
 
+    /// Selects an item listed in the details, opening the folder it is in when the list shows another one.
+    func selectFromDetails(_ item: FolderItem) {
+        if !visibleItems.contains(where: { $0.path == item.path }) { exitSearch() }
+        if visibleItems.contains(where: { $0.path == item.path }) {
+            drilledPath = item.path
+            selectedPaths = [item.path]
+            selectionAnchor = item.path
+        } else if navigateToPath((item.path as NSString).deletingLastPathComponent) {
+            pendingFocus = item.path
+            drilledPath = item.path
+        }
+    }
+
     private func openSearchResult(_ item: FolderItem) {
         let destination = item.isDirectory
             ? item.path
@@ -258,6 +271,7 @@ extension DiskAnalysisView {
 
     func reveal(_ path: String) {
         pendingReveal = nil
+        dialHighlightPath = nil
         guard path != currentPath else { return }
         if path == rootPath {
             guard showContents(of: rootPath) else { return }
@@ -288,6 +302,7 @@ extension DiskAnalysisView {
     func goBack() {
         guard let parentPath else { return }
         guard showContents(of: parentPath) else { return }
+        dialHighlightPath = nil
         history.didGoBack(from: currentPath)
         pendingFocus = NavigationHistory.childLeading(to: currentPath, from: parentPath)
             ?? (currentPath.hasPrefix("::") ? currentPath : nil)
@@ -297,6 +312,7 @@ extension DiskAnalysisView {
     func goForward() {
         guard let target = history.forwardTarget, target != currentPath else { return }
         guard showContents(of: target) else { return }
+        dialHighlightPath = nil
         _ = history.goForward()
         currentPath = target
     }
@@ -312,12 +328,15 @@ extension DiskAnalysisView {
         navigateToPath(path)
     }
 
-    private func navigateToPath(_ path: String) {
-        guard path != currentPath else { return }
-        guard showContents(of: path) else { return }
+    @discardableResult
+    private func navigateToPath(_ path: String) -> Bool {
+        guard path != currentPath else { return false }
+        guard showContents(of: path) else { return false }
+        dialHighlightPath = nil
         history.didNavigate(to: path)
         pendingFocus = NavigationHistory.childLeading(to: currentPath, from: path)
         currentPath = path
+        return true
     }
 
     func handleNavigationEvent(_ event: NSEvent) -> NSEvent? {

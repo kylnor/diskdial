@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct ScanStatusBar<Leading: View>: View {
+struct ScanStatusBar: View {
     let isScanning: Bool
     var phase: ScanPhase = .scanning
     var stepsCompleted = 0
@@ -10,7 +10,6 @@ struct ScanStatusBar<Leading: View>: View {
     let itemsScanned: Int
     let scanStartDate: Date?
     let scanDuration: TimeInterval
-    @ViewBuilder let leading: Leading
 
     private var scanStatus: String {
         let items = String(localized: "\(itemsScanned) items")
@@ -28,16 +27,13 @@ struct ScanStatusBar<Leading: View>: View {
         VStack(spacing: 0) {
             Divider()
             HStack(spacing: 8) {
-                leading
-                    .padding(.leading, 14)
                 Spacer(minLength: 0)
                 status
                     .accessibilityElement(children: .combine)
                     .font(.footnote)
                     .lineLimit(1)
                     .frame(minWidth: isScanning ? 190 : nil, alignment: .trailing)
-                    .padding(.trailing, 14)
-                    .layoutPriority(isScanning ? 0 : 1)
+                    .padding(.horizontal, 14)
             }
             .frame(height: ItemExplanationStrip.height + 6)
         }
