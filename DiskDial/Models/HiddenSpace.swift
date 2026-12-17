@@ -1,7 +1,7 @@
 import Foundation
 
 enum HiddenSpaceInfo {
-    static let folderName = String(localized: "Purgeable Space")
+    static let folderName = String(localized: "Caches You Can Clear")
     static var sentinelPath: String { "::" + folderName }
 }
 
@@ -23,7 +23,7 @@ enum CleanableCacheCatalog {
     struct Location {
         let name: String
         let path: String
-        /// Holds things nothing rebuilds, so it never joins the one-drag "Purgeable Space" bundle.
+        /// Holds things nothing rebuilds, so it never joins the one-drag "Caches You Can Clear" bundle.
         var needsReview = false
     }
 

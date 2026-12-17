@@ -36,6 +36,8 @@ struct SSHAnalysisView: View {
         }
         return model.currentPath
     }
+    private var shownSize: String { ByteFormatter.formatFileSize(chart?.size ?? model.bytes) }
+
     private var chart: ChartItem? {
         guard let snapshot = model.snapshot,
               let chartNode = snapshot.tree.nodeID(forPath: "/" + chartPath, rootPath: "/") else { return nil }
@@ -87,7 +89,7 @@ struct SSHAnalysisView: View {
                             }
                         }
                         .frame(height: ItemExplanationStrip.height)
-                        Text("\(ByteFormatter.formatFileSize(chart?.size ?? model.bytes)) in \(chartPath.isEmpty ? "scanned files" : "this folder")")
+                        (chartPath.isEmpty ? Text("\(shownSize) in scanned files") : Text("\(shownSize) in this folder"))
                             .font(.headline).monospacedDigit()
                         Text("Allocated file bytes. Hard links counted once; other mounted filesystems are excluded.")
                             .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
@@ -165,7 +167,7 @@ struct SSHAnalysisView: View {
         VStack(spacing: 16) {
             ProgressView().controlSize(.large)
             Text("Scanning \(connection.host)").font(.title3)
-            Text("\(model.count.formatted()) items · \(ByteFormatter.formatFileSize(model.bytes))")
+            Text(verbatim: String(localized: "\(model.count) items") + " · " + ByteFormatter.formatFileSize(model.bytes))
                 .monospacedDigit().foregroundStyle(.secondary)
             Text("Reading file metadata on the server. No file contents are downloaded.")
                 .font(.callout).foregroundStyle(.secondary)
@@ -226,7 +228,7 @@ struct SSHAnalysisView: View {
             } else if review.isEmpty {
                 Text("Select items to review before deleting anything.").foregroundStyle(.secondary)
             } else {
-                Text("\(review.count) items · \(ByteFormatter.formatFileSize(reviewBytes)) selected").monospacedDigit()
+                Text("\(String(localized: "\(review.count) items")) · \(ByteFormatter.formatFileSize(reviewBytes)) selected").monospacedDigit()
                 Button("Clear Review") { review.removeAll() }
             }
             Spacer()

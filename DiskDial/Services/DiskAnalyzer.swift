@@ -175,8 +175,9 @@ final class DiskAnalyzer {
         let home = UserHome.path
         quickReclaimTask = Task.detached(priority: .utility) {
             let report = QuickReclaimScanner.scan(tree: tree, home: home)
+            guard !Task.isCancelled else { return }
             await MainActor.run { [weak self] in
-                guard let self, self.generation == gen else { return }
+                guard let self, self.generation == gen, !Task.isCancelled else { return }
                 self.quickReclaimReport = report
             }
         }

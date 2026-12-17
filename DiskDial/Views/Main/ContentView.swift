@@ -158,24 +158,19 @@ struct ContentView: View {
                 .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
 
-            HStack(spacing: 10) {
-                if let volume = primaryVolume {
-                    Button("Scan \(volume.name)", systemImage: "internaldrive") {
-                        selection = volume.path
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    scanVolumeButton
+                    otherSourceButtons
                 }
-                if !ScanAccess.isSandboxed {
-                    Button("Scan Home", systemImage: "house") {
-                        addFolder(at: URL(fileURLWithPath: UserHome.path))
-                    }
-                    .controlSize(.large)
+                VStack(spacing: 10) {
+                    scanVolumeButton
+                    HStack(spacing: 10) { otherSourceButtons }
                 }
-                Button("Scan a Folder…", systemImage: "folder", action: addFolder)
-                    .controlSize(.large)
-                Button("Connect over SSH…", systemImage: "server.rack") { isAddingSSH = true }
-                    .controlSize(.large)
+                VStack(spacing: 10) {
+                    scanVolumeButton
+                    otherSourceButtons
+                }
             }
 
             HStack(alignment: .top, spacing: 20) {
@@ -204,7 +199,30 @@ struct ContentView: View {
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle("DiskDial")
+        .navigationTitle(Text(verbatim: "DiskDial"))
+    }
+
+    @ViewBuilder private var scanVolumeButton: some View {
+        if let volume = primaryVolume {
+            Button("Scan \(volume.name)", systemImage: "internaldrive") {
+                selection = volume.path
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+        }
+    }
+
+    @ViewBuilder private var otherSourceButtons: some View {
+        if !ScanAccess.isSandboxed {
+            Button("Scan Home", systemImage: "house") {
+                addFolder(at: URL(fileURLWithPath: UserHome.path))
+            }
+            .controlSize(.large)
+        }
+        Button("Scan a Folder…", systemImage: "folder", action: addFolder)
+            .controlSize(.large)
+        Button("Connect over SSH…", systemImage: "server.rack") { isAddingSSH = true }
+            .controlSize(.large)
     }
 
     private func welcomePillar(icon: String, title: LocalizedStringKey, detail: LocalizedStringKey) -> some View {

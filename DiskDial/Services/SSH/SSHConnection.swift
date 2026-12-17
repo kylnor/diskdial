@@ -11,11 +11,11 @@ struct SSHConnection: Codable, Equatable, Identifiable, Sendable {
               host.first != "-", host.first != "@",
               host.unicodeScalars.allSatisfy({ CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._@:-").contains($0) }),
               host.filter({ $0 == "@" }).count <= 1 else {
-            return "Use an SSH config alias or user@hostname. Options and shell commands are not accepted."
+            return String(localized: "Use an SSH config alias or user@hostname. Options and shell commands are not accepted.")
         }
         guard root.hasPrefix("/") || root == "~" || root.hasPrefix("~/"),
               !root.contains("\0"), !root.split(separator: "/").contains("..") else {
-            return "Enter an absolute server path, such as /home/user, or ~/Downloads."
+            return String(localized: "Enter an absolute server path, such as /home/user, or ~/Downloads.")
         }
         return nil
     }
@@ -69,7 +69,7 @@ final class SSHProcess: Sendable {
     private func execute(connection: SSHConnection, request: Data,
                          onLine: @escaping @Sendable (Data) throws -> Void) throws {
         guard let url = agentURL else {
-            throw SSHFailure("The SSH scanner is missing from this app. Reinstall DiskDial.")
+            throw SSHFailure(String(localized: "The SSH scanner is missing from this app. Reinstall DiskDial."))
         }
         let source = try Data(contentsOf: url).base64EncodedString()
         // Only base64 of our bundled code enters the remote shell. All user data travels on stdin.
@@ -129,7 +129,7 @@ final class SSHProcess: Sendable {
         guard !state.withLock({ $0.cancelled }) else { throw CancellationError() }
         guard process.terminationStatus == 0 else {
             let detail = stderr.withLock { String(decoding: $0, as: UTF8.self) }.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw SSHFailure(detail.isEmpty ? "The SSH scan stopped unexpectedly. Scan again before cleaning up." : detail)
+            throw SSHFailure(detail.isEmpty ? String(localized: "The SSH scan stopped unexpectedly. Scan again before cleaning up.") : detail)
         }
     }
 }
