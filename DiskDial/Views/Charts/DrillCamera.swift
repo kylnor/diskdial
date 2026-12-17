@@ -23,7 +23,8 @@ struct DialItem: Equatable {
     init(_ segment: RingsChartLayout.Segment) {
         self.segment = segment
         fill = ChartPalette.fill(for: segment)
-        opacity = Self.visibility(segment.sweep, depth: segment.depth)
+        opacity = segment.smallItems?.opacity ?? Self.visibility(segment.sweep, depth: segment.depth)
+        labelOpacity = segment.smallItems?.nameOpacity ?? 1
         edgeOpacity = segment.hasHiddenChildren ? 1 : 0
         hub = segment.depth == 0 ? .disc : .none
     }
@@ -108,7 +109,11 @@ struct DrillCamera {
             var item = DialItem(swept(segment, from: segment.startAngle, sweep: segment.sweep, u: u))
             item.opacity = DialItem(segment).opacity * Self.sliver(item.segment.sweep)
                 * (isInside || isAround ? container : 1)
-            item.labelOpacity = outerLabels
+            if !isInside, segment.smallItems != nil {
+                // A folder that lies over this gray wedge, or is part of it, takes it along.
+                item.opacity *= 1 - (1 - container) * overlap(segment)
+            }
+            item.labelOpacity *= outerLabels
             item.edgeOpacity *= 1 - RingsChartMotion.smoothstep(0, 0.4, u)
             items.append(item)
         }
@@ -118,7 +123,7 @@ struct DrillCamera {
             let start = anchor.start + anchor.sweep * segment.startAngle / (2 * .pi)
             let sweep = anchor.sweep * segment.sweep / (2 * .pi)
             var item = DialItem(swept(segment, from: start, sweep: sweep, u: u))
-            if segment.path != FreeSpaceInfo.sentinelPath {
+            if segment.kind != .synthetic {
                 // Color follows the place on the dial, so it travels round the palette with the wedge.
                 let position = (start + sweep / 2) / (2 * .pi) * 200
                 item.fill = ChartPalette.fill(
@@ -127,11 +132,18 @@ struct DrillCamera {
                 )
             }
             item.opacity = DialItem(segment).opacity * Self.sliver(item.segment.sweep) * contents
-            item.labelOpacity = innerLabels
+            item.labelOpacity *= innerLabels
             item.edgeOpacity *= RingsChartMotion.smoothstep(0.6, 1, u)
             items.append(item)
         }
         return items
+    }
+
+    /// How much of the folder lies within `segment`, from 0 to 1.
+    private func overlap(_ segment: RingsChartLayout.Segment) -> Double {
+        let from = max(segment.startAngle, anchor.start)
+        let to = min(segment.startAngle + segment.sweep, anchor.start + anchor.sweep)
+        return RingsChartMotion.clamp((to - from) / max(anchor.sweep, 1e-9))
     }
 
     /// Keeps the outline of a wedge from showing once it is only a line.

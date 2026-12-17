@@ -251,7 +251,7 @@ final class DiskAnalyzer {
                 depth: 1, relStart: cursor, relSize: share,
                 fractionOfRoot: share / 100,
                 kind: item.isDirectory ? .directory : .file,
-                hasHiddenChildren: false, children: []
+                hasHiddenChildren: false, childCount: 0, children: []
             ))
             cursor += share
         }
@@ -260,7 +260,7 @@ final class DiskAnalyzer {
             path: HiddenSpaceInfo.sentinelPath,
             size: total, depth: 0, relStart: 0, relSize: 100,
             fractionOfRoot: 1, kind: .synthetic,
-            hasHiddenChildren: false, children: children
+            hasHiddenChildren: false, childCount: items.count, children: children
         )
     }
 

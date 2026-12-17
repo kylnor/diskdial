@@ -18,6 +18,7 @@ struct LiveDial: Sendable {
         var kind: ChartItem.Kind
         var fractionOfRoot: Double
         var hasHiddenChildren: Bool
+        var childCount: Int
         /// Percent of the parent wedge.
         var share: DialSpring
         /// Offset from the tiled position, in percent of the parent wedge. Only the final sort uses it.
@@ -32,6 +33,7 @@ struct LiveDial: Sendable {
             kind = item.kind
             fractionOfRoot = item.fractionOfRoot
             hasHiddenChildren = item.hasHiddenChildren
+            childCount = item.childCount
             self.share = DialSpring(share ?? item.relSize, target: item.relSize)
             shift = DialSpring(0)
             children = item.children.map { Node($0) }
@@ -43,6 +45,7 @@ struct LiveDial: Sendable {
             kind = item.kind
             fractionOfRoot = item.fractionOfRoot
             hasHiddenChildren = item.hasHiddenChildren
+            childCount = item.childCount
             share.target = item.relSize
             isLeaving = false
 
@@ -132,6 +135,8 @@ struct LiveDial: Sendable {
     /// Part of the circle taken by the folder. The rest is free space.
     private var used: DialSpring
     private var bytes: DialSpring
+    /// Names on the gray wedges wait until a scan stops moving them.
+    private var smallNames: DialSpring
 
     init(root item: ChartItem, freeBytes: Int64? = nil, isLive: Bool = false) {
         root = Node(item)
@@ -139,6 +144,7 @@ struct LiveDial: Sendable {
         self.isLive = isLive
         used = DialSpring(Self.usedFraction(item, freeBytes: freeBytes))
         bytes = DialSpring(Double(item.size))
+        smallNames = DialSpring(isLive ? 0 : 1)
     }
 
     private static func usedFraction(_ item: ChartItem, freeBytes: Int64?) -> Double {
@@ -153,6 +159,7 @@ struct LiveDial: Sendable {
         self.isLive = isLive
         used.target = Self.usedFraction(item, freeBytes: freeBytes)
         bytes.target = Double(item.size)
+        smallNames.target = isLive ? 0 : 1
         isMoving = true
     }
 
@@ -162,6 +169,8 @@ struct LiveDial: Sendable {
         var moving = root.advance(step)
         used.advance(step)
         bytes.advance(step)
+        smallNames.advance(step)
+        if !smallNames.settle(within: 0.004) { moving = true }
         if !used.settle(within: 0.00005) { moving = true }
         if !bytes.settle(within: max(bytes.target * 0.0002, 1)) { moving = true }
         isMoving = moving
@@ -201,7 +210,9 @@ struct LiveDial: Sendable {
         segments.reserveCapacity(256)
         Self.emit(
             root, size: hubBytes, depth: 0, start: 0, sweep: usedSweep,
-            thickness: thickness, settled: settled, into: &segments
+            thickness: thickness, settled: settled,
+            smallNames: RingsChartMotion.clamp(settled ? smallNames.target : smallNames.value),
+            into: &segments
         )
         let free = max(freeBytes ?? 0, 0)
         if free > 0 {
@@ -232,7 +243,8 @@ struct LiveDial: Sendable {
 
     private static func emit(
         _ node: Node, size: Int64, depth: Int, start: Double, sweep: Double,
-        thickness: CGFloat, settled: Bool, into segments: inout [RingsChartLayout.Segment]
+        thickness: CGFloat, settled: Bool, smallNames: Double,
+        into segments: inout [RingsChartLayout.Segment]
     ) {
         guard depth == 0 || sweep >= RingsChartLayout.itemMinAngle else { return }
         let disc = RingsChartLayout.radii(depth: depth, thickness: thickness)
@@ -248,6 +260,54 @@ struct LiveDial: Sendable {
         }
         let total = node.children.reduce(0) { $0 + share($1) }
         let unit = sweep / max(total, 100)
+        if depth < ChartItem.maxDepth, node.kind != .file, node.childCount > 0 || !node.children.isEmpty {
+            // Everything too thin to draw shares one gray wedge. It lies under the others, so a wedge
+            // that gets too thin fades into it, and only the open part of it counts as shown.
+            var cursor = 0.0
+            var from = Double.infinity
+            var loose = 0.0
+            var count = node.childCount
+            var rest = node.size
+            for child in node.children {
+                let width = share(child)
+                let visible = DialItem.visibility(width * unit, depth: depth + 1)
+                if width * unit >= RingsChartLayout.itemMinAngle, !child.isLeaving {
+                    count -= 1
+                    rest -= child.size
+                }
+                if visible < 1, width > 0 {
+                    from = min(from, cursor + (settled ? 0 : child.shift.value))
+                    loose += width * (1 - visible)
+                }
+                cursor += width
+            }
+            let end = max(total, 100)
+            loose += end - cursor
+            from = min(max(min(from, cursor), 0), end)
+            if loose * unit >= RingsChartLayout.smallItemsMinAngle {
+                let ring = RingsChartLayout.radii(depth: depth + 1, thickness: thickness)
+                let first = start + from * unit
+                let span = (end - from) * unit
+                let opacity = RingsChartMotion.smoothstep(
+                    RingsChartLayout.smallItemsMinAngle, RingsChartLayout.smallItemsFullAngle, loose * unit
+                )
+                let open = loose / max(end - from, loose)
+                segments.append(RingsChartLayout.Segment(
+                    path: SmallItemsInfo.path(in: node.path), name: SmallItemsInfo.name,
+                    size: max(rest, 0), kind: .synthetic, depth: depth + 1,
+                    fractionOfRoot: node.fractionOfRoot * Double(max(rest, 0)) / Double(max(node.size, 1)),
+                    hasHiddenChildren: false,
+                    startAngle: first, sweep: span,
+                    innerRadius: ring.inner, outerRadius: ring.outer,
+                    colorPosition: (first + span / 2) / (2 * .pi) * 200,
+                    smallItems: RingsChartLayout.SmallItems(
+                        owner: node.path, count: max(count, 0),
+                        opacity: opacity * DialItem.visibility(sweep, depth: depth),
+                        nameOpacity: smallNames * RingsChartMotion.smoothstep(0.6, 0.9, open)
+                    )
+                ))
+            }
+        }
         var cursor = 0.0
         for child in node.children {
             let width = share(child)
@@ -255,7 +315,7 @@ struct LiveDial: Sendable {
             emit(
                 child, size: child.size, depth: depth + 1,
                 start: start + (cursor + shift) * unit, sweep: width * unit,
-                thickness: thickness, settled: settled, into: &segments
+                thickness: thickness, settled: settled, smallNames: smallNames, into: &segments
             )
             cursor += width
         }

@@ -48,6 +48,9 @@ enum ChartPalette {
     static let freeSpace = RGB(red: 0x5A / 255.0, green: 0x5E / 255.0, blue: 0x62 / 255.0)
     static let freeSpaceHighlighted = RGB(red: 0x7A / 255.0, green: 0x7E / 255.0, blue: 0x82 / 255.0)
 
+    static let smallItems = RGB(red: 0x8C / 255.0, green: 0x90 / 255.0, blue: 0x92 / 255.0)
+    static let smallItemsHighlighted = RGB(red: 0xB2 / 255.0, green: 0xB6 / 255.0, blue: 0xB8 / 255.0)
+
     static func centerColor(highlighted: Bool) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
             let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -62,10 +65,16 @@ enum ChartPalette {
         if segment.path == FreeSpaceInfo.sentinelPath {
             return highlighted ? freeSpaceHighlighted : freeSpace
         }
+        if segment.smallItems != nil {
+            return (highlighted ? smallItemsHighlighted : smallItems).shaded(by: depthShade(segment.depth))
+        }
         return fill(position: segment.colorPosition, depth: segment.depth, highlighted: highlighted)
     }
 
     private static let bandWidth = 100.0 / 3.0
+
+    /// Rings get darker toward the rim.
+    private static func depthShade(_ depth: Int) -> Double { Double(depth - 1) * 0.06 }
 
     static func fill(position: Double, depth: Int, highlighted: Bool) -> RGB {
         guard depth > 0 else { return highlighted ? levelHighlighted : level }
@@ -81,7 +90,7 @@ enum ChartPalette {
             blue: from.blue + (to.blue - from.blue) * t
         )
 
-        let intensity = 1.0 - (Double(depth - 1) * 0.3) / 5.0
+        let intensity = 1.0 - depthShade(depth)
         rgb.red *= intensity
         rgb.green *= intensity
         rgb.blue *= intensity

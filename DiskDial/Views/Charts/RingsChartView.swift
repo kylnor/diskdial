@@ -256,11 +256,11 @@ struct RingsChartView: View {
             stage.clickPress()
             wake()
             onSelectCenter()
-        } else if segment.kind == .directory {
+        } else if let folder = segment.folderToOpen {
             lastTapOpenedFolder = true
             stage.clickPress()
             wake()
-            onSelectDirectory(segment.path)
+            onSelectDirectory(folder)
         }
     }
 
@@ -735,14 +735,30 @@ private struct HoverCanvasLayer: View {
                 highContrast: highContrast, isDark: isDark,
                 rimGlow: lift * 0.55, in: &context
             )
+            if segment.smallItems != nil { redrawSiblings(over: segment, in: &context) }
             if showTooltip {
                 ChartTipRenderer.draw(
                     name: segment.name, size: segment.size,
                     fractionOfRoot: segment.fractionOfRoot,
+                    count: segment.smallItems?.count,
                     near: location, highContrast: highContrast,
                     in: &context, bounds: size
                 )
             }
+        }
+    }
+
+    /// While a scan runs, wedges lie over the gray one. Lighting it must not cover them.
+    private func redrawSiblings(over segment: RingsChartLayout.Segment, in context: inout GraphicsContext) {
+        let end = segment.startAngle + segment.sweep
+        for var item in frame.items
+        where item.segment.depth == segment.depth && item.segment.smallItems == nil
+            && item.segment.startAngle + item.segment.sweep > segment.startAngle
+            && item.segment.startAngle < end {
+            item.segment = RingsChartMotion.rotated(item.segment, by: frame.rotation)
+            DialDrawing.draw(
+                item, layout: frame.layout, highContrast: highContrast, isDark: isDark, in: &context
+            )
         }
     }
 }

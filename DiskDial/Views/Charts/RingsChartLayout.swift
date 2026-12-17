@@ -5,6 +5,9 @@ enum RingsChartLayout {
     /// Wedges narrower than this are not drawn. They fade in up to `itemFullAngle` so none ever pops.
     static let itemMinAngle = 0.024
     static let itemFullAngle = 0.034
+    /// The same for the gray wedge of small items. It closes the gap beside its siblings, so it may be thin.
+    static let smallItemsMinAngle = 0.002
+    static let smallItemsFullAngle = 0.008
     static let continuedEdgeWidth: CGFloat = 2.5
     static let continuedEdgeGap: CGFloat = 3.5
     static let borderWidth: CGFloat = 0.85
@@ -21,23 +24,38 @@ enum RingsChartLayout {
         let depth: Int
         let fractionOfRoot: Double
         let hasHiddenChildren: Bool
-        let startAngle: Double
-        let sweep: Double
-        let innerRadius: CGFloat
-        let outerRadius: CGFloat
+        var startAngle: Double
+        var sweep: Double
+        var innerRadius: CGFloat
+        var outerRadius: CGFloat
         let colorPosition: Double
+        /// Set for the gray wedge that stands for everything in a folder too thin to be drawn.
+        var smallItems: SmallItems?
+
+        /// The folder a click on this wedge opens. The folder in the center is open already.
+        var folderToOpen: String? {
+            if kind == .directory { return path }
+            return depth > 1 ? smallItems?.owner : nil
+        }
 
         func placed(
             startAngle: Double, sweep: Double, innerRadius: CGFloat, outerRadius: CGFloat
         ) -> Segment {
-            Segment(
-                path: path, name: name, size: size, kind: kind, depth: depth,
-                fractionOfRoot: fractionOfRoot, hasHiddenChildren: hasHiddenChildren,
-                startAngle: startAngle, sweep: sweep,
-                innerRadius: innerRadius, outerRadius: outerRadius,
-                colorPosition: colorPosition
-            )
+            var copy = self
+            copy.startAngle = startAngle
+            copy.sweep = sweep
+            copy.innerRadius = innerRadius
+            copy.outerRadius = outerRadius
+            return copy
         }
+    }
+
+    struct SmallItems: Equatable {
+        let owner: String
+        let count: Int
+        let opacity: Double
+        /// 0 while a scan still moves items over the wedge, so the name does not jump with them.
+        let nameOpacity: Double
     }
 
     struct SeamDetent: Equatable, Sendable {
@@ -81,7 +99,8 @@ enum RingsChartLayout {
             if radius <= root.outerRadius { return root }
             let rawAngle = atan2(dy, dx)
             let angle = RingsChartLayout.normalizedAngle(rawAngle - rotation)
-            return segments.first { segment in
+            // Wedges lie over the gray one of their folder, so the last match is the one on top.
+            return segments.last { segment in
                 segment.depth > 0
                     && radius > segment.innerRadius && radius <= segment.outerRadius
                     && angle >= segment.startAngle
@@ -98,7 +117,7 @@ enum RingsChartLayout {
         /// Returns the depth-1 wedge currently aligned beneath the 12 o'clock index pointer.
         func topSegment(forRotation rotation: Double) -> Segment? {
             let unrotatedTop = RingsChartLayout.normalizedAngle(RingsChartLayout.topIndexAngle - rotation)
-            return segments.first { segment in
+            return segments.last { segment in
                 segment.depth == 1
                     && unrotatedTop >= segment.startAngle
                     && unrotatedTop < segment.startAngle + segment.sweep
@@ -125,7 +144,10 @@ enum RingsChartLayout {
             guard let indexed = topSegment(forRotation: rotation) else {
                 return .root(name: rootSegment.name, size: rootSegment.size, freeBytes: freeBytes)
             }
-            let share = min(max(indexed.sweep / (2.0 * .pi), 0), 1)
+            let total = Double(rootSegment.size) + Double(freeBytes ?? 0)
+            let portion = indexed.smallItems != nil && total > 0
+                ? Double(indexed.size) / total : indexed.sweep / (2.0 * .pi)
+            let share = min(max(portion, 0), 1)
             return .indexed(
                 name: indexed.name,
                 size: indexed.size,
@@ -142,37 +164,7 @@ enum RingsChartLayout {
     }
 
     static func layout(root: ChartItem, in size: CGSize, freeBytes: Int64? = nil) -> Layout {
-        let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        let maxRadius = maxRadius(in: size)
-        let thickness = ringThickness(maxRadius: maxRadius)
-
-        let free = max(freeBytes ?? 0, 0)
-        let total = Double(root.size) + Double(free)
-        let usedSweep = free > 0 && total > 0
-            ? 2 * .pi * Double(root.size) / total
-            : 2 * .pi
-
-        var segments: [Segment] = []
-        appendSegments(
-            of: root, startAngle: 0, sweep: usedSweep,
-            thickness: thickness, into: &segments
-        )
-        if free > 0 {
-            let firstRing = radii(depth: 1, thickness: thickness)
-            segments.append(Segment(
-                path: FreeSpaceInfo.sentinelPath, name: FreeSpaceInfo.name,
-                size: free, kind: .synthetic, depth: 1,
-                fractionOfRoot: Double(free) / total,
-                hasHiddenChildren: false,
-                startAngle: usedSweep, sweep: 2 * .pi - usedSweep,
-                innerRadius: firstRing.inner, outerRadius: firstRing.outer,
-                colorPosition: 0
-            ))
-        }
-        return assemble(
-            segments: segments, rootSize: root.size, freeBytes: free > 0 ? free : nil,
-            center: center, thickness: thickness, maxRadius: maxRadius
-        )
+        LiveDial(root: root, freeBytes: freeBytes).layout(in: size, settled: true)
     }
 
     /// Builds a layout with its seam detents and inertia from segments that are already placed.
@@ -206,7 +198,7 @@ enum RingsChartLayout {
 
     private static func wedgeMass(for segment: Segment) -> Double {
         // Free space feels light as air; occupied data carries real byte mass.
-        if segment.path == FreeSpaceInfo.sentinelPath || segment.kind == .synthetic {
+        if segment.path == FreeSpaceInfo.sentinelPath {
             return 0.08
         }
         return RingsChartMotion.massFactor(forBytes: segment.size)
@@ -245,7 +237,7 @@ enum RingsChartLayout {
 
         func massAt(unrotatedAngle: Double) -> Double {
             let a = normalizedAngle(unrotatedAngle)
-            guard let seg = depthOne.first(where: { a >= $0.startAngle && a < $0.startAngle + $0.sweep }) else {
+            guard let seg = depthOne.last(where: { a >= $0.startAngle && a < $0.startAngle + $0.sweep }) else {
                 return 0.0
             }
             return wedgeMass(for: seg)
@@ -292,37 +284,6 @@ enum RingsChartLayout {
                 positiveMass: seam.positiveMass,
                 negativeMass: seam.negativeMass,
                 wellRadius: wellRadius
-            )
-        }
-    }
-
-    private static func appendSegments(
-        of item: ChartItem,
-        startAngle: Double,
-        sweep: Double,
-        thickness: CGFloat,
-        into segments: inout [Segment]
-    ) {
-        guard item.depth == 0 || sweep >= itemMinAngle else { return }
-
-        let disc = radii(depth: item.depth, thickness: thickness)
-        segments.append(Segment(
-            path: item.path, name: item.name, size: item.size,
-            kind: item.kind, depth: item.depth,
-            fractionOfRoot: item.fractionOfRoot,
-            hasHiddenChildren: item.hasHiddenChildren,
-            startAngle: startAngle, sweep: sweep,
-            innerRadius: disc.inner, outerRadius: disc.outer,
-            colorPosition: (startAngle + sweep / 2) / (2 * .pi) * 200
-        ))
-
-        for child in item.children {
-            appendSegments(
-                of: child,
-                startAngle: startAngle + sweep * child.relStart / 100,
-                sweep: sweep * child.relSize / 100,
-                thickness: thickness,
-                into: &segments
             )
         }
     }
