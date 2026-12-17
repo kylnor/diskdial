@@ -19,10 +19,11 @@ The left pane lists files and folders largest first. The right pane renders a ma
 - Click the center hub (or press `Cmd+[` / `Cmd+Up`) to unwind back up one level.
 - Click the speaker at the bottom right of the dial to turn the tumbler sound on or off.
 - Press `Space` to Quick Look any local file.
+- The **Details** drawer under the list says what the selected item is and whether it can go, then says the same for everything inside it. Use Hide to close it.
 
 ## 3. Review "Safe to clear"
 
-After a local scan finishes, a compact **Safe to clear** bar appears at the bottom of the list when reclaimable caches or installers are detected.
+The **Safe to clear** bar sits at the bottom of the list, below Details. After a local scan it shows the caches and installers DiskDial found.
 
 - Expand it to see items grouped into **Regenerates automatically** (app caches, Xcode `DerivedData`, Homebrew/npm/pip/Cargo caches, and `node_modules`, `.next`, `.build` or Rust `target` folders that sit beside their project file) and **Review first** (Trash, logs, Xcode `Archives`, simulators, Docker disk image, Python environments, project `build` folders, `.dmg`/`.pkg` installers in `Downloads`).
 - Click any item to rotate its wedge straight to 12 o'clock on the dial.
