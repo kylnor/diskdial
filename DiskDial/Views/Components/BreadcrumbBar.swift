@@ -87,7 +87,7 @@ struct BreadcrumbBar: View {
                     segment(component, showsSize: showsSizes)
                         .layoutPriority(component.isLast ? 1 : 0)
                 } else {
-                    Text("…")
+                    Text(verbatim: "…")
                         .font(.system(size: scale.fontSize - 1))
                         .informativeTertiary()
                         .padding(.horizontal, 6)

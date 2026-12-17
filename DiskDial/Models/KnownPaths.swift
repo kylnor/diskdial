@@ -51,81 +51,46 @@ enum KnownPathMatcher {
     }
 
     static func match(path: String, context: PathContext) -> KnownPathEntry? {
-        guard let normalized = normalized(path, context: context) else { return nil }
-        var candidates: [(String, KnownPathEntry)] = []
-        func add(_ root: String, _ entry: KnownPathEntry) {
-            guard let root = self.normalized(root, context: context),
-                  normalized == root || normalized.hasPrefix(root + "/") else { return }
-            candidates.append((root, entry))
-        }
-        func entry(_ name: String, _ explanation: String, _ creator: String,
-                   _ consequence: String, _ impact: DeletionImpact = .usuallyRecreated) -> KnownPathEntry {
-            KnownPathEntry(name: name, explanation: explanation, creator: creator,
-                           regenerates: impact == .usuallyRecreated, deletionNote: consequence, impact: impact)
-        }
-        if context.platform == .macOS {
-            for location in CleanableCacheCatalog.locations {
-                var root = location.path
-                if root.hasPrefix(UserHome.path + "/") {
-                    guard let home = context.home else { continue }
-                    root = home + root.dropFirst(UserHome.path.count)
-                }
-                add(root, catalogEntry(named: location.name))
-            }
-            add("~/Library/Developer/CoreSimulator", entry(String(localized: "Simulator data"), String(localized: "Virtual Apple devices, installed apps and simulator data."), "Xcode / Simulator", String(localized: "Simulated device state and app data may be lost; downloaded runtimes may need to be fetched again."), .mayContainUserData))
-            add("/Library/Developer/CoreSimulator", entry(String(localized: "Simulator runtimes"), String(localized: "Shared runtime images used by Apple device simulators."), "Xcode / Simulator", String(localized: "Installed simulator runtimes may become unavailable until installed again."), .systemManaged))
-            add("~/Library/Application Support/MobileSync/Backup", entry(String(localized: "Device backups"), String(localized: "Local backups of iPhone or iPad data."), "Finder / Apple device services", String(localized: "The stored backup and its restore history would be lost. It is not recreated from the original device's past state."), .mayContainUserData))
-            add("~/Library/Mail", entry("Mail", String(localized: "Mail messages, attachments and local mailbox data."), "Apple Mail", String(localized: "Locally stored messages and attachments may be lost, and Mail may need to rebuild its indexes."), .mayContainUserData))
-            add("~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads", entry(String(localized: "Mail downloads"), String(localized: "Working copies of attachments opened from Mail."), "Apple Mail", String(localized: "Original attachments may remain in their messages, but changes made only to these copies may be lost."), .mayContainUserData))
-            add("~/Library/Containers/com.docker.docker", entry("Docker Desktop", String(localized: "Docker's local storage, including its virtual disk."), "Docker Desktop", String(localized: "Container images, containers and volumes can include application or database data. Their loss may not be recoverable without backups."), .mayContainUserData))
-            let cacheRoot = self.normalized("~/Library/Caches", context: context)
-            if let cacheRoot, normalized == cacheRoot || normalized.hasPrefix(cacheRoot + "/") {
-                let creator = String(normalized.dropFirst(min(normalized.count, cacheRoot.count + 1)).split(separator: "/").first ?? "")
-                add("~/Library/Caches", entry(String(localized: "Application caches"), String(localized: "Working cache data stored by applications."), creator.isEmpty ? String(localized: "Applications") : creator, String(localized: "Applications commonly rebuild caches, which can require downloads or temporarily slower startup. A path alone cannot confirm every file's purpose.")))
-            }
-        } else if context.platform == .linux {
-            let definitions: [(String, String, String, String, DeletionImpact)] = [
-                ("~/.cache", "Application caches", "Applications", "Applications commonly rebuild this working data. Offline downloads or application-specific state may also be present.", .usuallyRecreated),
-                ("~/.cache/pip", "Python package cache", "pip", "Packages may need to be downloaded again when installing dependencies.", .usuallyRecreated),
-                ("~/.npm", "npm working data", "npm", "Cached packages may need downloading again; working records and logs may also be lost.", .usuallyRecreated),
-                ("~/.cargo/registry", "Rust package registry", "Cargo", "Downloaded Rust packages and registry indexes may need fetching again.", .usuallyRecreated),
-                ("~/.local/share/Trash", "Trash", "Desktop file manager", "Files awaiting disposal would lose this remaining local restore route.", .mayContainUserData),
-                ("/var/lib/docker", "Docker storage", "Docker", "Container volumes may hold databases and other unique application data; images and containers may also be lost.", .mayContainUserData),
-                ("/var/log", "System logs", "Linux services", "Diagnostic and audit history may be lost; active services may still hold log files open.", .systemManaged),
-                ("/var/cache/apt", "Package manager cache", "APT", "Downloaded installation packages may need to be downloaded again.", .usuallyRecreated),
-                ("/var/lib/snapd", "Snap application storage", "snapd", "Installed application revisions and service-managed data may be disrupted.", .systemManaged),
-                ("~/.docker", "Docker user settings", "Docker tools", "Connection settings, credentials or other user configuration may be lost.", .mayContainUserData)
-            ]
-            for rule in definitions {
-                add(rule.0, entry(rule.1, rule.1 + ".", rule.2, rule.3, rule.4))
-            }
-        }
-        if let best = candidates.max(by: { $0.0.count < $1.0.count }) { return best.1 }
+        KnownLocations(context: context).entry(at: path) ?? projectFolder(path: path, context: context)
+    }
 
-        // A copy that ships inside an app or a system-wide install is part of that software. Nothing rebuilds it.
-        guard !isInsideInstalledSoftware(normalized) else { return nil }
-
-        // Only exact, distinctive tool directory names; generic cache/tmp/dist names do not qualify.
-        let tools: [String: (String, String)] = [
-            "node_modules": ("Node.js dependencies", "Node.js package managers"),
-            ".build": ("Swift build output", "Swift Package Manager"),
-            "__pycache__": ("Python bytecode cache", "Python"),
-            ".venv": ("Python environment", "Python environment tools"),
-            "venv": ("Python environment", "Python environment tools"),
-            ".next": ("Next.js build output", "Next.js"),
-            ".gradle": ("Gradle working data", "Gradle"),
-            "Pods": ("CocoaPods dependencies", "CocoaPods")
+    /// Only exact, distinctive tool directory names. Generic cache/tmp/dist names do not qualify.
+    private static let projectFolders: [String: KnownPathEntry] = {
+        func entry(_ name: String, _ creator: String) -> KnownPathEntry {
+            KnownPathEntry(
+                name: name, explanation: String(localized: "Looks like a tool-generated folder, recognized by its name."),
+                creator: creator, regenerates: true,
+                deletionNote: String(localized: "This data is commonly recreated by the tool, but local edits, environment setup or configuration stored here may be lost."),
+                impact: .usuallyRecreated, matchedByName: true
+            )
+        }
+        let python = entry(String(localized: "Python environment"), "Python")
+        return [
+            "node_modules": entry(String(localized: "Node.js dependencies"), "npm / pnpm / Yarn"),
+            ".build": entry(String(localized: "Swift build output"), "Swift Package Manager"),
+            "__pycache__": entry(String(localized: "Python bytecode cache"), "Python"),
+            ".venv": python,
+            "venv": python,
+            ".next": entry(String(localized: "Next.js build output"), "Next.js"),
+            ".gradle": entry(String(localized: "Gradle working data"), "Gradle"),
+            "Pods": entry(String(localized: "CocoaPods dependencies"), "CocoaPods"),
+            "target": entry(String(localized: "Rust build output"), "Cargo"),
         ]
-        for component in normalized.split(separator: "/").reversed() {
+    }()
+
+    private static let projectFoldersByLowercaseName = Dictionary(
+        uniqueKeysWithValues: projectFolders.map { ($0.key.lowercased(), $0.value) }
+    )
+
+    private static func projectFolder(path: String, context: PathContext) -> KnownPathEntry? {
+        // A copy that ships inside an app or a system-wide install is part of that software. Nothing rebuilds it.
+        guard let path = normalized(path, context: context), !isInsideInstalledSoftware(path) else { return nil }
+        let folders = context.caseSensitive ? projectFolders : projectFoldersByLowercaseName
+        for component in path.split(separator: "/").reversed() {
             let name = String(component)
-            let tool = tools.first { context.caseSensitive ? $0.key == name : $0.key.lowercased() == name.lowercased() }?.value
-                ?? (name == "target" && context.projectMarkers.contains("Cargo.toml") ? ("Rust build output", "Cargo") : nil)
-            if let tool {
-                var result = entry(tool.0, String(localized: "Looks like a tool-generated folder, recognized by its name."), tool.1,
-                                   String(localized: "This data is commonly recreated by the tool, but local edits, environment setup or configuration stored here may be lost."))
-                result.matchedByName = true
-                return result
-            }
+            // "target" is an ordinary word, so it needs Cargo's project file beside it.
+            if name == "target", !context.projectMarkers.contains("Cargo.toml") { continue }
+            if let entry = folders[name] { return entry }
         }
         return nil
     }
@@ -148,6 +113,97 @@ enum KnownPathMatcher {
             bundleExtensions.contains((String($0) as NSString).pathExtension)
         }
     }
+}
+
+/// The fixed locations DiskDial knows, resolved once for a home folder and platform.
+/// Build it once and reuse it when checking many paths.
+struct KnownLocations: Sendable {
+    private struct Location: Sendable {
+        let root: String
+        let prefix: String
+        let entry: KnownPathEntry
+    }
+
+    private let context: PathContext
+    private let locations: [Location]
+    private let cachesRoot: String?
+
+    init(context: PathContext) {
+        self.context = context
+        let rules = switch context.platform {
+        case .macOS: Self.macOS(home: context.home)
+        case .linux: Self.linux
+        case .unknown: [(String, KnownPathEntry)]()
+        }
+        locations = rules.compactMap { path, entry in
+            KnownPathMatcher.normalized(path, context: context).map { Location(root: $0, prefix: $0 + "/", entry: entry) }
+        }
+        cachesRoot = context.platform == .macOS ? KnownPathMatcher.normalized("~/Library/Caches", context: context) : nil
+    }
+
+    /// The most specific known location that holds the path.
+    func entry(at path: String) -> KnownPathEntry? {
+        guard let path = KnownPathMatcher.normalized(path, context: context) else { return nil }
+        let best = locations
+            .filter { path == $0.root || path.hasPrefix($0.prefix) }
+            .max { $0.root.utf8.count < $1.root.utf8.count }
+        if let cachesRoot, best.map({ $0.root.utf8.count < cachesRoot.utf8.count }) ?? true,
+           path == cachesRoot || path.hasPrefix(cachesRoot + "/") {
+            let owner = path.dropFirst(cachesRoot.count).split(separator: "/").first.map(String.init)
+            return Self.entry(
+                String(localized: "Application caches"), String(localized: "Working cache data stored by applications."),
+                owner ?? String(localized: "Applications"),
+                String(localized: "Applications commonly rebuild caches, which can require downloads or temporarily slower startup. A path alone cannot confirm every file's purpose.")
+            )
+        }
+        return best?.entry
+    }
+
+    private static func entry(
+        _ name: String, _ explanation: String, _ creator: String,
+        _ consequence: String, _ impact: DeletionImpact = .usuallyRecreated
+    ) -> KnownPathEntry {
+        KnownPathEntry(name: name, explanation: explanation, creator: creator,
+                       regenerates: impact == .usuallyRecreated, deletionNote: consequence, impact: impact)
+    }
+
+    private static func macOS(home: String?) -> [(String, KnownPathEntry)] {
+        let catalog: [(String, KnownPathEntry)] = CleanableCacheCatalog.locations.compactMap { location in
+            var root = location.path
+            if root.hasPrefix(UserHome.path + "/") {
+                guard let home else { return nil }
+                root = home + root.dropFirst(UserHome.path.count)
+            }
+            return (root, catalogEntry(named: location.name))
+        }
+        return catalog + [
+            ("~/Library/Developer/CoreSimulator", entry(String(localized: "Simulator data"), String(localized: "Virtual Apple devices, installed apps and simulator data."), "Xcode / Simulator", String(localized: "Simulated device state and app data may be lost; downloaded runtimes may need to be fetched again."), .mayContainUserData)),
+            ("/Library/Developer/CoreSimulator", entry(String(localized: "Simulator runtimes"), String(localized: "Shared runtime images used by Apple device simulators."), "Xcode / Simulator", String(localized: "Installed simulator runtimes may become unavailable until installed again."), .systemManaged)),
+            ("~/Library/Application Support/MobileSync/Backup", entry(String(localized: "Device backups"), String(localized: "Local backups of iPhone or iPad data."), "Finder / Apple device services", String(localized: "The stored backup and its restore history would be lost. It is not recreated from the original device's past state."), .mayContainUserData)),
+            ("~/Library/Mail", entry("Mail", String(localized: "Mail messages, attachments and local mailbox data."), "Apple Mail", String(localized: "Locally stored messages and attachments may be lost, and Mail may need to rebuild its indexes."), .mayContainUserData)),
+            ("~/Library/Containers/com.apple.mail/Data/Library/Mail Downloads", entry(String(localized: "Mail downloads"), String(localized: "Working copies of attachments opened from Mail."), "Apple Mail", String(localized: "Original attachments may remain in their messages, but changes made only to these copies may be lost."), .mayContainUserData)),
+            ("~/Library/Containers/com.docker.docker", entry("Docker Desktop", String(localized: "Docker's local storage, including its virtual disk."), "Docker Desktop", String(localized: "Container images, containers and volumes can include application or database data. Their loss may not be recoverable without backups."), .mayContainUserData)),
+        ]
+    }
+
+    private static let linux: [(String, KnownPathEntry)] = {
+        func rule(_ path: String, _ name: String, _ creator: String, _ consequence: String,
+                  _ impact: DeletionImpact = .usuallyRecreated) -> (String, KnownPathEntry) {
+            (path, entry(name, name, creator, consequence, impact))
+        }
+        return [
+            rule("~/.cache", String(localized: "Application caches"), String(localized: "Applications"), String(localized: "Applications commonly rebuild this working data. Offline downloads or application-specific state may also be present.")),
+            rule("~/.cache/pip", String(localized: "Python package cache"), "pip", String(localized: "Packages may need to be downloaded again when installing dependencies.")),
+            rule("~/.npm", String(localized: "npm working data"), "npm", String(localized: "Cached packages may need downloading again; working records and logs may also be lost.")),
+            rule("~/.cargo/registry", String(localized: "Rust package registry"), "Cargo", String(localized: "Downloaded Rust packages and registry indexes may need fetching again.")),
+            rule("~/.local/share/Trash", String(localized: "Trash"), String(localized: "Desktop file manager"), String(localized: "These files would lose this remaining local restore route."), .mayContainUserData),
+            rule("/var/lib/docker", String(localized: "Docker storage"), "Docker", String(localized: "Container images, containers and volumes can include application or database data. Their loss may not be recoverable without backups."), .mayContainUserData),
+            rule("/var/log", String(localized: "System logs"), String(localized: "Linux services"), String(localized: "Diagnostic and audit history may be lost; active services may still hold log files open."), .systemManaged),
+            rule("/var/cache/apt", String(localized: "Package manager cache"), "APT", String(localized: "Downloaded installation packages may need to be downloaded again.")),
+            rule("/var/lib/snapd", String(localized: "Snap application storage"), "snapd", String(localized: "Installed application revisions and service-managed data may be disrupted."), .systemManaged),
+            rule("~/.docker", String(localized: "Docker user settings"), "Docker", String(localized: "Connection settings, credentials or other user configuration may be lost."), .mayContainUserData),
+        ]
+    }()
 
     private static func catalogEntry(named name: String) -> KnownPathEntry {
         let isArchive = name == String(localized: "Xcode Archives")

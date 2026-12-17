@@ -81,11 +81,11 @@ struct QuickReclaimDrawer: View {
                     .font(.system(.callout, design: .monospaced).weight(.medium))
                     .monospacedDigit()
                     .foregroundStyle(.primary)
-                Text("· \(headline.count) items")
+                Text(verbatim: "· " + String(localized: "\(headline.count) items"))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 if headline.reviewCount > 0 {
-                    Text("· \(headline.reviewCount) to review")
+                    Text(verbatim: "· " + String(localized: "\(headline.reviewCount) to review"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

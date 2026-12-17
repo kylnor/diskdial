@@ -56,17 +56,17 @@ struct RemoteSnapshot: Sendable {
 
     func cleanupRequest(paths: Set<String>) throws -> Data {
         guard complete, errorCount == 0, !paths.isEmpty else {
-            throw SSHFailure("Complete a scan without coverage errors before remote cleanup.")
+            throw SSHFailure(String(localized: "Complete a scan without coverage errors before remote cleanup."))
         }
         let minimal = paths.filter { path in !paths.contains { path.hasPrefix($0 + "/") } }.sorted()
         let selections: [[String: Any]] = try minimal.map { path in
             guard let entry = entries[path], !entry.excluded else {
-                throw SSHFailure("An excluded or unknown item cannot be cleaned up.")
+                throw SSHFailure(String(localized: "An excluded or unknown item cannot be cleaned up."))
             }
             let prefix = path + "/"
             let members = entries.filter { $0.key == path || $0.key.hasPrefix(prefix) }
             guard !members.values.contains(where: \.excluded) else {
-                throw SSHFailure("This folder contains excluded entries. Choose individual files instead.")
+                throw SSHFailure(String(localized: "This folder contains excluded entries. Choose individual files instead."))
             }
             return ["path": path, "snapshot": members.mapValues(\.token)]
         }
@@ -142,13 +142,13 @@ struct RemoteScanAssembler {
             snapshot.excludedCount = message.excluded ?? 0
             snapshot.elapsed = message.elapsed ?? 0
             snapshot.tree.rollUpDirectorySizes()
-        case "fatal": throw SSHFailure(message.message ?? "The server could not scan this location.")
+        case "fatal": throw SSHFailure(message.message ?? String(localized: "The server could not scan this location."))
         default: throw SSHFailure("Unknown SSH scan record.")
         }
     }
 
     func finish() throws -> RemoteSnapshot {
-        guard done else { throw SSHFailure("The connection ended before the scan completed. Cleanup is disabled.") }
+        guard done else { throw SSHFailure(String(localized: "The connection ended before the scan completed. Cleanup is disabled.")) }
         return snapshot
     }
 }
@@ -202,7 +202,7 @@ final class SSHScanModel {
                 self.isScanning = false; self.process = nil; self.task = nil
             } catch {
                 guard let self, self.generation == generation else { return }
-                self.message = error is CancellationError ? "Scan cancelled. Scan again before cleaning up." : error.localizedDescription
+                self.message = error is CancellationError ? String(localized: "Scan cancelled. Scan again before cleaning up.") : error.localizedDescription
                 self.isScanning = false; self.process = nil; self.task = nil
             }
         }
@@ -212,10 +212,10 @@ final class SSHScanModel {
         generation = UUID()
         process?.cancel(); task?.cancel()
         process = nil; task = nil
-        if isScanning { message = "Scan cancelled. Scan again before cleaning up." }
+        if isScanning { message = String(localized: "Scan cancelled. Scan again before cleaning up.") }
         if isCleaning {
             snapshot = nil
-            message = "Cleanup interrupted. Some items may have been removed. Scan again before retrying."
+            message = String(localized: "Cleanup interrupted. Some items may have been removed. Scan again before retrying.")
         }
         isScanning = false; isCleaning = false
     }
@@ -249,18 +249,18 @@ final class SSHScanModel {
                             throw SSHFailure("The cleanup receipt does not match the removed items.")
                         }
                         completed.withLock { $0 = true }
-                    case "fatal": throw SSHFailure(response.message ?? "Remote cleanup stopped.")
+                    case "fatal": throw SSHFailure(response.message ?? String(localized: "Remote cleanup stopped."))
                     default: throw SSHFailure("Unexpected remote cleanup response.")
                     }
                 }
-                guard completed.withLock({ $0 }) else { throw SSHFailure("Connection lost before cleanup was confirmed.") }
+                guard completed.withLock({ $0 }) else { throw SSHFailure(String(localized: "Connection lost before cleanup was confirmed.")) }
                 removedCount = removed.withLock { $0.count }
                 guard let self, self.generation == generation else { return }
-                self.cleanupReceipt = "Removed \(removedCount) selected items on \(connection.host). Scan again to see current free space."
+                self.cleanupReceipt = String(localized: "Items removed on \(connection.host): \(removedCount). Scan again to see current free space.")
             } catch {
                 guard let self, self.generation == generation else { return }
                 removedCount = removed.withLock { $0.count }
-                self.message = "Cleanup stopped: \(error.localizedDescription) \(removedCount) item(s) confirmed removed. Scan again before retrying."
+                self.message = String(localized: "Cleanup stopped. \(error.localizedDescription) Items confirmed removed: \(removedCount). Scan again before retrying.")
             }
             guard let self, self.generation == generation else { return }
             self.snapshot = nil

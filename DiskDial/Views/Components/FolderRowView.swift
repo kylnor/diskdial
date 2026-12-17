@@ -58,7 +58,7 @@ enum FileKind {
     private static var cache: [String: String] = [:]
 
     static func description(for item: FolderItem) -> String {
-        if item.path == HiddenSpaceInfo.sentinelPath { return String(localized: "Purgeable") }
+        if item.path == HiddenSpaceInfo.sentinelPath { return String(localized: "Caches") }
         if item.path.hasPrefix("::") { return item.isDirectory ? String(localized: "Folder") : "—" }
         let ext = (item.name as NSString).pathExtension.lowercased()
         let key = (item.isDirectory ? "d:" : "f:") + ext
@@ -193,7 +193,7 @@ struct FolderRowView: View {
                         .monospacedDigit()
                         .foregroundStyle(secondaryStyle)
                 } else {
-                    Text("--")
+                    Text(verbatim: "--")
                         .foregroundStyle(tertiaryStyle)
                         .accessibilityLabel(Text("Size unknown"))
                 }

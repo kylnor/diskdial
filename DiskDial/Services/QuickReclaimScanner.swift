@@ -121,11 +121,12 @@ enum QuickReclaimScanner {
         let gradleHomeRoot = normalizedHome + "/.gradle"
         let downloadsRoot = normalizedHome + "/downloads"
         let baseContext = PathContext(platform: .macOS, home: home, isRemote: false, caseSensitive: false)
+        let knownLocations = KnownLocations(context: baseContext)
 
         var found: [QuickReclaimItem] = []
         var stack: [FileTree.NodeID] = tree.children(of: FileTree.rootID)
 
-        while let nodeID = stack.popLast() {
+        while let nodeID = stack.popLast(), !Task.isCancelled {
             let kind = tree.observedKind(of: nodeID)
             guard kind == .directory || kind == .regularFile else { continue }
             let size = tree.size(of: nodeID)
@@ -174,15 +175,16 @@ enum QuickReclaimScanner {
             }
 
             // 2. Check deterministic KnownPathMatcher rules (with observed sibling project markers).
-            var context = baseContext
-            if kind == .directory {
+            let lowerName = name.lowercased()
+            if kind == .directory, needsSiblings(lowerName) {
+                var context = baseContext
                 let siblingNames = siblingFileNames(of: nodeID, in: tree)
                 if siblingNames.contains("cargo.toml") {
                     context.projectMarkers.insert("Cargo.toml")
                 }
 
                 // Recognize `build` directory when a sibling build manifest exists.
-                if name.lowercased() == "build",
+                if lowerName == "build",
                    isProjectLocation(lowerPath, normalizedHome: normalizedHome),
                    hasBuildManifest(siblings: siblingNames) {
                     found.append(QuickReclaimItem(
@@ -198,7 +200,7 @@ enum QuickReclaimScanner {
                 }
 
                 if let verdict = projectFolderVerdict(
-                    name: name.lowercased(), lowerPath: lowerPath,
+                    name: lowerName, lowerPath: lowerPath,
                     siblings: siblingNames, normalizedHome: normalizedHome
                 ) {
                     if case .offer(let tier) = verdict,
@@ -218,7 +220,7 @@ enum QuickReclaimScanner {
                 }
             }
 
-            if let match = KnownPathMatcher.match(path: fullPath, context: context), !match.matchedByName {
+            if let match = knownLocations.entry(at: fullPath) {
                 if let tier = tier(for: match, lowerPath: lowerPath, normalizedHome: normalizedHome) {
                     found.append(QuickReclaimItem(
                         name: name,
@@ -251,6 +253,11 @@ enum QuickReclaimScanner {
         }
 
         return QuickReclaimReport(items: sorted)
+    }
+
+    /// Reading what sits beside a folder is slow in large ones, so only names that need it ask.
+    private static func needsSiblings(_ lowerName: String) -> Bool {
+        lowerName == "build" || lowerName == "__pycache__" || projectRules[lowerName] != nil
     }
 
     private enum ProjectFolderVerdict {

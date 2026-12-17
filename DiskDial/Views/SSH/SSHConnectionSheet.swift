@@ -22,7 +22,7 @@ struct SSHConnectionSheet: View {
             Form {
                 TextField("Name", text: $name, prompt: Text("Home server"))
                 TextField("SSH host", text: $host, prompt: Text("alias or user@hostname"))
-                TextField("Server folder", text: $root, prompt: Text("/home/user"))
+                TextField("Server folder", text: $root, prompt: Text(verbatim: "/home/user"))
             }
             .textFieldStyle(.roundedBorder)
             Text("Uses your Mac’s SSH configuration and keys. Python 3 must be available on the server. First connect once in Terminal to verify its host key; DiskDial never accepts an unknown key automatically.")

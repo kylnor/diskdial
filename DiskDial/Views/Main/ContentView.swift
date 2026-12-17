@@ -204,7 +204,7 @@ struct ContentView: View {
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .navigationTitle("DiskDial")
+        .navigationTitle(Text(verbatim: "DiskDial"))
     }
 
     private func welcomePillar(icon: String, title: LocalizedStringKey, detail: LocalizedStringKey) -> some View {
