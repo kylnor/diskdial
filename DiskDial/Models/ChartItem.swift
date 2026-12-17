@@ -18,6 +18,8 @@ struct ChartItem: Equatable, Identifiable, Sendable {
     let fractionOfRoot: Double
     let kind: Kind
     let hasHiddenChildren: Bool
+    /// Everything directly inside, with the items too small to be in `children`.
+    let childCount: Int
     let children: [ChartItem]
 
     static let maxDepth = 5
@@ -84,6 +86,7 @@ struct ChartItem: Equatable, Identifiable, Sendable {
             fractionOfRoot: fractionOfRoot,
             kind: isDirectory ? .directory : .file,
             hasHiddenChildren: hasChildren && depth >= maxDepth,
+            childCount: childIDs.count,
             children: children
         )
     }

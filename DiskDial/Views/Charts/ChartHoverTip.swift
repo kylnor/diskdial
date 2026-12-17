@@ -8,6 +8,7 @@ enum ChartTipRenderer {
         name: String,
         size: Int64,
         fractionOfRoot: Double,
+        count: Int? = nil,
         near location: CGPoint,
         highContrast: Bool = false,
         in context: inout GraphicsContext,
@@ -18,8 +19,10 @@ enum ChartTipRenderer {
                 .foregroundStyle(.white)
         )
         let percent = String(format: "%.1f", fractionOfRoot * 100)
+        var facts = String(localized: "\(ByteFormatter.formatFileSize(size)) · \(percent)%")
+        if let count, count > 0 { facts = String(localized: "\(count) items") + " · " + facts }
         let detail = context.resolve(
-            Text("\(ByteFormatter.formatFileSize(size)) · \(percent)%")
+            Text(verbatim: facts)
                 .font(.caption2)
                 .foregroundStyle(.white.opacity(highContrast ? 1 : 0.85))
         )

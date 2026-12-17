@@ -309,8 +309,10 @@ final class DialStage {
     @discardableResult
     func pressFolder(at point: CGPoint) -> Double? {
         guard drill == nil, let layout = shown(),
-              let segment = layout.segment(at: point, rotation: flywheel.visualRotation),
-              segment.depth == 0 || segment.kind == .directory else { return nil }
+              let touched = layout.segment(at: point, rotation: flywheel.visualRotation) else { return nil }
+        // Small items have no wedge of their own to press, so the folder they are in gives.
+        let path = touched.depth == 0 ? touched.path : touched.folderToOpen
+        guard let segment = layout.segments.first(where: { $0.path == path }) else { return nil }
         let isHub = segment.depth == 0
         let middle = segment.startAngle + segment.sweep / 2 + flywheel.visualRotation
         var next = Press(
@@ -553,8 +555,8 @@ final class DialStage {
             items = layout.segments.map { segment in
                 let shown = RingsChartMotion.bloom(segment, progress: progress, mass: bloom.mass)
                 var item = DialItem(shown.segment)
-                item.opacity = DialItem.visibility(segment.sweep, depth: segment.depth) * shown.opacity
-                item.labelOpacity = shown.labelOpacity
+                item.opacity = DialItem(segment).opacity * shown.opacity
+                item.labelOpacity *= shown.labelOpacity
                 return item
             }
         } else {

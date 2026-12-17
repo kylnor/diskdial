@@ -11,6 +11,14 @@ enum FreeSpaceInfo {
     static let defaultsKey = "chart_show_free_space"
 }
 
+/// What a folder holds that is too thin to get its own wedge. The dial shows it as one gray wedge.
+enum SmallItemsInfo {
+    static let name = String(localized: "Smaller Items")
+
+    /// Sorts under the folder like a real item. No file name can contain a NUL, so it never matches one.
+    static func path(in folder: String) -> String { folder.directoryPrefix + "\u{0}smaller" }
+}
+
 enum CleanableCacheCatalog {
     struct Location {
         let name: String

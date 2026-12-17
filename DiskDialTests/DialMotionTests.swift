@@ -94,7 +94,8 @@ struct DialMotionTests {
             guard let frame = stage.frame(isInteracting: false) else { return }
             var looks: [String: Look] = [:]
             let hubs = frame.items.filter { $0.hub == .disc }
-            for item in frame.items {
+            // Gray wedges reach under their siblings, so `SmallItemsTests` watches what shows of them.
+            for item in frame.items where item.segment.smallItems == nil {
                 let segment = item.segment
                 // The hub is one disc whatever it says. A folder may show in two rings while it moves up.
                 let key = item.hub == .disc ? "hub" : "\(segment.depth):\(segment.path)"
