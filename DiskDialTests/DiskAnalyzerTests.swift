@@ -230,6 +230,34 @@ struct DiskAnalyzerTests {
         #expect(analyzer.rootItems == before)
     }
 
+    @Test("a rescan stays in the open folder and keeps the whole location")
+    func rescanStaysInFolder() async {
+        let analyzer = DiskAnalyzer(scanner: FakeScanner(result: Self.makeResult(rootPath: "/Volumes/Test")))
+        await analyzer.scanDirectory("/Volumes/Test")
+        analyzer.navigateToPath("/Volumes/Test/Documents")
+
+        await analyzer.scanDirectory("/Volumes/Test", stayingAt: "/Volumes/Test/Documents")
+
+        #expect(analyzer.currentPath == "/Volumes/Test/Documents")
+        #expect(analyzer.rootItems.map(\.name) == ["report.pdf"])
+        #expect(analyzer.navigateToPath("/Volumes/Test"))
+        #expect(analyzer.rootItems.contains { $0.name == "movie.mov" })
+    }
+
+    @Test("a rescan falls back to the closest folder that still exists")
+    func rescanAfterFolderIsGone() async {
+        let analyzer = DiskAnalyzer(scanner: FakeScanner(result: Self.makeResult(rootPath: "/Volumes/Test")))
+        await analyzer.scanDirectory("/Volumes/Test")
+
+        await analyzer.scanDirectory("/Volumes/Test", stayingAt: "/Volumes/Test/Documents/old/older")
+        #expect(analyzer.currentPath == "/Volumes/Test/Documents")
+        #expect(analyzer.rootItems.map(\.name) == ["report.pdf"])
+
+        await analyzer.scanDirectory("/Volumes/Test", stayingAt: "/Volumes/Test/Gone")
+        #expect(analyzer.currentPath == "/Volumes/Test")
+        #expect(!analyzer.isScanning)
+    }
+
     @Test("shows a skeleton of top-level names before any scan data arrives")
     func skeletonAppearsBeforeScanData() async throws {
         let root = FileManager.default.temporaryDirectory

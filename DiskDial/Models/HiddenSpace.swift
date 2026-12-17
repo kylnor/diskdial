@@ -23,7 +23,11 @@ enum CleanableCacheCatalog {
     struct Location {
         let name: String
         let path: String
+        /// Holds things nothing rebuilds, so it never joins the one-drag "Purgeable Space" bundle.
+        var needsReview = false
     }
+
+    static var purgeable: [Location] { locations.filter { !$0.needsReview } }
 
     static var locations: [Location] {
         let home = UserHome.path
@@ -41,16 +45,16 @@ enum CleanableCacheCatalog {
             Location(name: String(localized: "Composer Cache"), path: home + "/.composer/cache"),
             Location(name: String(localized: "Xcode DerivedData"), path: home + "/Library/Developer/Xcode/DerivedData"),
             Location(name: String(localized: "Xcode iOS DeviceSupport"), path: home + "/Library/Developer/Xcode/iOS DeviceSupport"),
-            Location(name: String(localized: "Xcode Archives"), path: home + "/Library/Developer/Xcode/Archives"),
+            Location(name: String(localized: "Xcode Archives"), path: home + "/Library/Developer/Xcode/Archives", needsReview: true),
             Location(name: String(localized: "Playwright Browsers"), path: home + "/.cache/ms-playwright"),
             Location(name: String(localized: "Puppeteer Browsers"), path: home + "/.cache/puppeteer"),
             Location(name: String(localized: "Chrome Cache"), path: home + "/Library/Caches/Google/Chrome"),
             Location(name: String(localized: "Safari Cache"), path: home + "/Library/Caches/com.apple.Safari"),
             Location(name: String(localized: "Hugging Face Cache"), path: home + "/.cache/huggingface"),
             Location(name: String(localized: "PyTorch Hub Cache"), path: home + "/.cache/torch"),
-            Location(name: String(localized: "User Logs"), path: home + "/Library/Logs"),
-            Location(name: String(localized: "Trash"), path: home + "/.Trash"),
-            Location(name: String(localized: "System Caches"), path: "/Library/Caches"),
+            Location(name: String(localized: "User Logs"), path: home + "/Library/Logs", needsReview: true),
+            Location(name: String(localized: "Trash"), path: home + "/.Trash", needsReview: true),
+            Location(name: String(localized: "System Caches"), path: "/Library/Caches", needsReview: true),
         ]
     }
 }

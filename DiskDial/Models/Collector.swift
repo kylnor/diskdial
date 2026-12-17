@@ -248,13 +248,22 @@ final class Collector {
     }
 
     func deleteAll(_ disposal: Disposal = .delete) async -> Result {
+        guard deletionProgress == nil else {
+            return Result(disposal: disposal, freedBytes: 0, deletedCount: 0, failures: [])
+        }
         let targets = items
         let total = targets.count
         var freed: Int64 = 0
-        var deleted = 0
+        var deleted = Set<String>()
         var failures: [Failure] = []
 
         for (index, file) in targets.enumerated() {
+            // Taken back out of the collector while earlier items were going.
+            guard contains(path: file.path) else { continue }
+            if let reason = ProtectedPaths.message(for: file.path, name: file.name) {
+                failures.append(Failure(path: file.path, error: reason))
+                continue
+            }
             deletionProgress = DeletionProgress(
                 disposal: disposal, currentName: file.name, completed: index, total: total, freedBytes: freed
             )
@@ -274,15 +283,16 @@ final class Collector {
                 failures.append(Failure(path: file.path, error: failure))
             } else {
                 freed += file.size
-                deleted += 1
+                deleted.insert(file.path)
             }
         }
 
-        let failed = Set(failures.map(\.path))
-        items.removeAll { !failed.contains($0.path) }
-        discovered = discovered.filter { failed.contains($0.key) }
+        items.removeAll { deleted.contains($0.path) }
+        let kept = pathSet
+        discovered = discovered.filter { kept.contains($0.key) }
+        restricted = restricted.filter { kept.contains($0.key) }
         deletionProgress = nil
         undoStack.removeAll()
-        return Result(disposal: disposal, freedBytes: freed, deletedCount: deleted, failures: failures)
+        return Result(disposal: disposal, freedBytes: freed, deletedCount: deleted.count, failures: failures)
     }
 }

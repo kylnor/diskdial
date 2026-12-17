@@ -47,13 +47,32 @@ struct QuickReclaimReport: Equatable, Sendable {
     var reviewBytes: Int64 {
         reviewItems.reduce(0) { $0 + $1.size }
     }
+
+    struct Headline: Equatable, Sendable {
+        let title: String
+        let bytes: Int64
+        let count: Int
+        let reviewCount: Int
+    }
+
+    /// What the closed drawer promises. Only items that come back by themselves count as safe to clear.
+    var headline: Headline {
+        let safe = regeneratesItems
+        let review = reviewItems
+        guard !safe.isEmpty else {
+            return Headline(title: ReclaimTier.reviewFirst.title, bytes: reviewBytes, count: review.count, reviewCount: 0)
+        }
+        return Headline(
+            title: String(localized: "Safe to clear"), bytes: regeneratesBytes,
+            count: safe.count, reviewCount: review.count
+        )
+    }
 }
 
 /// Pure, metadata-only quick-reclaim detector operating strictly on an in-memory FileTree.
 /// Never reads file contents, never touches the filesystem, and never deletes anything.
 enum QuickReclaimScanner {
     static let defaultMinimumBytes: Int64 = 1_048_576 // 1 MB
-    static let maxItems = 40
 
     private static let excludedFromQuickReclaimSuffixes: [String] = [
         "/library/mail",
@@ -61,9 +80,37 @@ enum QuickReclaimScanner {
         "/library/application support/mobilesync/backup",
     ]
 
-    private static let buildProjectManifests: Set<String> = [
-        "package.swift", "cmakelists.txt", "build.gradle", "build.gradle.kts",
-        "makefile", "pyproject.toml", "setup.py", "meson.build",
+    /// Tools that own the `build` folder beside their manifest and recreate all of it.
+    private static let ownedBuildManifests: Set<String> = [
+        "package.swift", "build.gradle", "build.gradle.kts",
+    ]
+    /// Projects where a `build` folder is usually output but can also hold hand-written files.
+    private static let looseBuildManifests: Set<String> = [
+        "cmakelists.txt", "makefile", "pyproject.toml", "setup.py", "meson.build",
+    ]
+
+    /// Folders recognized by name alone, with the project files one of which must sit beside them.
+    /// Without that proof the folder may be part of installed software that nothing rebuilds.
+    private struct ProjectRule: Sendable {
+        let evidence: Set<String>
+        var tier: ReclaimTier = .regeneratesAutomatically
+    }
+
+    private static let pythonEvidence: Set<String> = [
+        "pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "pipfile", "uv.lock", "poetry.lock",
+    ]
+
+    private static let projectRules: [String: ProjectRule] = [
+        "node_modules": ProjectRule(evidence: ["package.json"]),
+        ".next": ProjectRule(evidence: ["package.json"]),
+        ".build": ProjectRule(evidence: ["package.swift"]),
+        "pods": ProjectRule(evidence: ["podfile"]),
+        ".gradle": ProjectRule(evidence: [
+            "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts", "gradlew",
+        ]),
+        "target": ProjectRule(evidence: ["cargo.toml"]),
+        "venv": ProjectRule(evidence: pythonEvidence, tier: .reviewFirst),
+        ".venv": ProjectRule(evidence: pythonEvidence, tier: .reviewFirst),
     ]
 
     static func scan(
@@ -137,21 +184,43 @@ enum QuickReclaimScanner {
                 }
 
                 // Recognize `build` directory when a sibling build manifest exists.
-                if name.lowercased() == "build" && hasBuildProjectManifest(in: siblingNames) {
+                if name.lowercased() == "build",
+                   isProjectLocation(lowerPath, normalizedHome: normalizedHome),
+                   let tier = buildFolderTier(siblings: siblingNames) {
                     found.append(QuickReclaimItem(
                         name: name,
                         path: fullPath,
                         size: size,
                         isDirectory: true,
-                        tier: .regeneratesAutomatically,
+                        tier: tier,
                         category: String(localized: "Build output"),
                         deletionNote: String(localized: "Generated build output inside a project. Your build tool recreates this on the next compile.")
                     ))
                     continue
                 }
+
+                if let verdict = projectFolderVerdict(
+                    name: name.lowercased(), lowerPath: lowerPath,
+                    siblings: siblingNames, normalizedHome: normalizedHome
+                ) {
+                    if case .offer(let tier) = verdict,
+                       let match = KnownPathMatcher.match(path: fullPath, context: context) {
+                        found.append(QuickReclaimItem(
+                            name: name,
+                            path: fullPath,
+                            size: size,
+                            isDirectory: true,
+                            tier: tier,
+                            category: match.name,
+                            deletionNote: match.deletionNote
+                        ))
+                    }
+                    // Offered whole or left alone whole. Nothing inside is judged on its own.
+                    continue
+                }
             }
 
-            if let match = KnownPathMatcher.match(path: fullPath, context: context) {
+            if let match = KnownPathMatcher.match(path: fullPath, context: context), !match.matchedByName {
                 if let tier = tier(for: match, lowerPath: lowerPath, normalizedHome: normalizedHome) {
                     found.append(QuickReclaimItem(
                         name: name,
@@ -172,7 +241,7 @@ enum QuickReclaimScanner {
             }
         }
 
-        // Sort largest first within each tier (regenerates first, then review first), capped cleanly.
+        // Sort largest first within each tier (regenerates first, then review first).
         let sorted = found.sorted { lhs, rhs in
             if lhs.tier != rhs.tier {
                 return lhs.tier == .regeneratesAutomatically
@@ -183,7 +252,46 @@ enum QuickReclaimScanner {
             return lhs.path < rhs.path
         }
 
-        return QuickReclaimReport(items: Array(sorted.prefix(maxItems)))
+        return QuickReclaimReport(items: sorted)
+    }
+
+    private enum ProjectFolderVerdict {
+        case offer(ReclaimTier)
+        case leaveAlone
+    }
+
+    /// Nil when the name is not a tool's project folder.
+    private static func projectFolderVerdict(
+        name: String, lowerPath: String, siblings: Set<String>, normalizedHome: String
+    ) -> ProjectFolderVerdict? {
+        if name == "__pycache__" {
+            let hasSource = siblings.contains { $0.hasSuffix(".py") }
+            return hasSource && isProjectLocation(lowerPath, normalizedHome: normalizedHome)
+                ? .offer(.regeneratesAutomatically) : .leaveAlone
+        }
+        guard let rule = projectRules[name] else { return nil }
+        guard !siblings.isDisjoint(with: rule.evidence) else {
+            // "target" is an ordinary word. Keep looking inside one that is not Cargo's.
+            return name == "target" ? nil : .leaveAlone
+        }
+        return isProjectLocation(lowerPath, normalizedHome: normalizedHome) ? .offer(rule.tier) : .leaveAlone
+    }
+
+    /// Where people keep projects: in their home folder or on another disk, outside Library,
+    /// hidden folders (installed tools live there) and app bundles.
+    private static func isProjectLocation(_ lowerPath: String, normalizedHome: String) -> Bool {
+        guard !KnownPathMatcher.isInsideInstalledSoftware(lowerPath) else { return false }
+        let relative: Substring
+        if lowerPath.hasPrefix(normalizedHome + "/") {
+            relative = lowerPath.dropFirst(normalizedHome.count)
+            guard !relative.hasPrefix("/library/") else { return false }
+        } else if lowerPath.hasPrefix("/volumes/") {
+            relative = lowerPath[...]
+            guard !relative.contains("/library/application support/") else { return false }
+        } else {
+            return false
+        }
+        return !relative.split(separator: "/").dropLast().contains { $0.hasPrefix(".") }
     }
 
     private static func tier(
@@ -200,6 +308,7 @@ enum QuickReclaimScanner {
                 normalizedHome + "/library/developer/xcode/archives",
                 normalizedHome + "/library/developer/coresimulator",
                 normalizedHome + "/library/containers/com.docker.docker",
+                normalizedHome + "/library/logs",
                 normalizedHome + "/.trash",
             ]
             if reviewablePrefixes.contains(where: { lowerPath == $0 || lowerPath.hasPrefix($0 + "/") }) {
@@ -226,11 +335,12 @@ enum QuickReclaimScanner {
         return names
     }
 
-    private static func hasBuildProjectManifest(in siblingNames: Set<String>) -> Bool {
-        if !siblingNames.isDisjoint(with: buildProjectManifests) {
-            return true
+    private static func buildFolderTier(siblings: Set<String>) -> ReclaimTier? {
+        if !siblings.isDisjoint(with: ownedBuildManifests)
+            || siblings.contains(where: { $0.hasSuffix(".xcodeproj") || $0.hasSuffix(".xcworkspace") }) {
+            return .regeneratesAutomatically
         }
-        return siblingNames.contains { $0.hasSuffix(".xcodeproj") || $0.hasSuffix(".xcworkspace") }
+        return siblings.isDisjoint(with: looseBuildManifests) ? nil : .reviewFirst
     }
 
     private static func isDirectChild(_ lowerPath: String, of lowerParent: String) -> Bool {

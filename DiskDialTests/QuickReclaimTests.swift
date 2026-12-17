@@ -44,6 +44,7 @@ struct QuickReclaimTests {
         // ~/Projects/web/node_modules (800 MB) with nested node_modules inside -> must count ONCE
         let projects = tree.addNode(name: "Projects", parent: FileTree.rootID, size: 0, isDirectory: true)
         let web = tree.addNode(name: "web", parent: projects, size: 0, isDirectory: true)
+        tree.addNode(name: "package.json", parent: web, size: 900, isDirectory: false)
         let nodeModules = tree.addNode(name: "node_modules", parent: web, size: 0, isDirectory: true)
         let nested = tree.addNode(name: "node_modules", parent: nodeModules, size: 0, isDirectory: true)
         tree.addNode(name: "pkg.js", parent: nested, size: 800_000_000, isDirectory: false)
@@ -117,5 +118,118 @@ struct QuickReclaimTests {
 
         let report = QuickReclaimScanner.scan(tree: tree, home: "/Users/tester")
         #expect(report.items.isEmpty)
+    }
+
+    /// Builds a tree from file paths, giving every file the same size.
+    private func makeTree(root: String = "/", files: [String], bytes: Int64 = 50_000_000) -> FileTree {
+        var tree = FileTree(rootName: root)
+        var folders: [String: FileTree.NodeID] = ["": FileTree.rootID]
+        for file in files {
+            var parts = file.split(separator: "/").map(String.init)
+            let name = parts.removeLast()
+            var path = ""
+            for part in parts {
+                let next = path + "/" + part
+                if folders[next] == nil {
+                    folders[next] = tree.addNode(name: part, parent: folders[path]!, size: 0, isDirectory: true)
+                }
+                path = next
+            }
+            tree.addNode(name: name, parent: folders[path]!, size: bytes, isDirectory: false)
+        }
+        tree.rollUpDirectorySizes()
+        return tree
+    }
+
+    @Test("never offers pieces of installed software", arguments: [
+        "/Applications/Asana.app/Contents/Resources/app/node_modules/pkg.js",
+        "/Applications/Asana.app/Contents/Resources/app/package.json",
+        "/Users/tester/Applications/Tool.app/Contents/Resources/app/node_modules/pkg.js",
+        "/opt/homebrew/lib/node_modules/npm/index.js",
+        "/usr/local/lib/node_modules/npm/index.js",
+        "/Users/tester/.local/share/whisper/venv/lib/torch.so",
+        "/Users/tester/.codex/plugins/tool/node_modules/pkg.js",
+        "/Users/tester/Library/Application Support/Tool/node_modules/pkg.js",
+        "/Volumes/Clone/Applications/Asana.app/Contents/node_modules/pkg.js",
+        "/Users/other/Projects/web/node_modules/pkg.js",
+    ])
+    func installedSoftwareIsLeftAlone(file: String) {
+        // Every project file is present, so only the location can keep the folder off the list.
+        var files = [file]
+        let parts = file.components(separatedBy: "/")
+        if let index = parts.firstIndex(where: { $0 == "node_modules" || $0 == "venv" }) {
+            let parent = parts[..<index].joined(separator: "/")
+            files += [parent + "/package.json", parent + "/requirements.txt"]
+        }
+        let report = QuickReclaimScanner.scan(tree: makeTree(files: files), home: "/Users/tester")
+        #expect(report.items.isEmpty, "\(report.items.map(\.path))")
+    }
+
+    @Test("a tool folder needs its project file beside it", arguments: [
+        ("node_modules", "package.json", ReclaimTier.regeneratesAutomatically),
+        (".next", "package.json", .regeneratesAutomatically),
+        (".build", "Package.swift", .regeneratesAutomatically),
+        ("Pods", "Podfile", .regeneratesAutomatically),
+        (".gradle", "settings.gradle.kts", .regeneratesAutomatically),
+        ("__pycache__", "main.py", .regeneratesAutomatically),
+        ("target", "Cargo.toml", .regeneratesAutomatically),
+        ("build", "Package.swift", .regeneratesAutomatically),
+        ("build", "App.xcodeproj", .regeneratesAutomatically),
+        ("build", "Makefile", .reviewFirst),
+        (".venv", "pyproject.toml", .reviewFirst),
+        ("venv", "requirements.txt", .reviewFirst),
+    ])
+    func projectFolderNeedsEvidence(folder: String, evidence: String, tier: ReclaimTier) {
+        let project = "/Users/tester/Projects/thing"
+        let bare = QuickReclaimScanner.scan(
+            tree: makeTree(files: ["\(project)/\(folder)/out.bin"]), home: "/Users/tester"
+        )
+        #expect(bare.items.isEmpty)
+
+        let real = QuickReclaimScanner.scan(
+            tree: makeTree(files: ["\(project)/\(folder)/out.bin", "\(project)/\(evidence)"]), home: "/Users/tester"
+        )
+        #expect(real.items.map(\.path) == ["\(project)/\(folder)"])
+        #expect(real.items.first?.tier == tier)
+    }
+
+    @Test("finds projects on other disks")
+    func externalDiskProjects() {
+        let tree = makeTree(root: "/Volumes/Work", files: ["site/node_modules/a.js", "site/package.json"])
+        let report = QuickReclaimScanner.scan(tree: tree, home: "/Users/tester")
+        #expect(report.items.map(\.path) == ["/Volumes/Work/site/node_modules"])
+    }
+
+    @Test("offers the caches inside the shared cache folder, never the folder itself")
+    func sharedCacheFolder() {
+        let report = QuickReclaimScanner.scan(
+            tree: makeTree(files: ["/Library/Caches/com.example/blob"]), home: "/Users/tester"
+        )
+        #expect(report.items.map(\.path) == ["/Library/Caches/com.example"])
+    }
+
+    @Test("keeps every item, and the headline counts only what comes back by itself")
+    func headlineAndTotals() {
+        let home = "/Users/tester"
+        var files = (0..<60).map { "\(home)/Library/Caches/app\($0)/blob" }
+        files.append("\(home)/Downloads/Tool.dmg")
+        let report = QuickReclaimScanner.scan(tree: makeTree(files: files, bytes: 2_000_000), home: home)
+        #expect(report.items.count == 61)
+        #expect(report.headline.count == 60)
+        #expect(report.headline.bytes == 120_000_000)
+        #expect(report.headline.reviewCount == 1)
+
+        let reviewOnly = QuickReclaimReport(items: report.reviewItems)
+        #expect(reviewOnly.headline.title == ReclaimTier.reviewFirst.title)
+        #expect(reviewOnly.headline.bytes == 2_000_000)
+        #expect(reviewOnly.headline.reviewCount == 0)
+    }
+
+    @Test("the one-drag purgeable bundle leaves out everything that needs a look first")
+    func purgeableBundle() {
+        let names = Set(CleanableCacheCatalog.purgeable.map { ($0.path as NSString).lastPathComponent })
+        #expect(names.isDisjoint(with: ["Archives", ".Trash", "Logs"]))
+        #expect(!CleanableCacheCatalog.purgeable.contains { ProtectedPaths.isProtected($0.path) })
+        #expect(names.contains("DerivedData"))
     }
 }

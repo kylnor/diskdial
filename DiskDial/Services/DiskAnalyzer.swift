@@ -60,7 +60,8 @@ final class DiskAnalyzer {
             capturedAt: scanStartDate ?? Date(), revision: explanationRevision)
     }
 
-    func scanDirectory(_ path: String) async {
+    /// Scans `path`. Pass `folder` to keep the browser in a folder inside it instead of returning to the top.
+    func scanDirectory(_ path: String, stayingAt folder: String? = nil) async {
         cancelCurrentScan()
         chartFocusPath = nil
         generation &+= 1
@@ -83,7 +84,7 @@ final class DiskAnalyzer {
         scanStepsTotal = 0
         scanDuration = 0
         scanRootPath = path
-        currentPath = path
+        currentPath = folder ?? path
         resultIsPartial = false
         lastAppliedPartialSequence = 0
         unreadableDirectories = 0
@@ -145,9 +146,9 @@ final class DiskAnalyzer {
 
         scanResult = result
         resultIsPartial = false
+        isScanning = false
         refreshDisplayedItems()
         scanDuration = Date().timeIntervalSince(startDate)
-        isScanning = false
         unreadableDirectories = result.unreadableDirectories
         totalDiskScannedBytes = result.tree.size(of: FileTree.rootID)
         itemsScanned = max(itemsScanned, result.tree.nodeCount - 1)
@@ -266,7 +267,7 @@ final class DiskAnalyzer {
 
     private func cleanableCacheEntries() -> [(name: String, path: String, size: Int64)] {
         guard let result = scanResult else { return [] }
-        return CleanableCacheCatalog.locations.compactMap { location in
+        return CleanableCacheCatalog.purgeable.compactMap { location in
             guard let node = result.tree.nodeID(forPath: location.path, rootPath: result.rootPath),
                   result.tree.isDirectory(node) else { return nil }
             let size = result.tree.size(of: node)
@@ -309,11 +310,19 @@ final class DiskAnalyzer {
     }
 
     private func refreshDisplayedItems() {
-        if let node = nodeID(forPath: currentPath) {
+        if currentPath == HiddenSpaceInfo.sentinelPath, !cleanableCacheEntries().isEmpty {
+            displayCleanableSpace()
+        } else if let node = nodeID(forPath: currentPath) {
             display(node: node)
-        } else if !resultIsPartial {
-            currentPath = scanRootPath
-            display(node: FileTree.rootID)
+        } else if !isScanning {
+            // The folder is gone. Show the closest one above it that is still there.
+            var path = currentPath
+            while let parent = NavigationHistory.parent(of: path, root: scanRootPath) {
+                path = parent
+                if nodeID(forPath: path) != nil { break }
+            }
+            currentPath = path
+            display(node: nodeID(forPath: path) ?? FileTree.rootID)
         }
     }
 

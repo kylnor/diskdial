@@ -62,6 +62,10 @@ struct QuickReclaimDrawer: View {
         .accessibilityIdentifier("quickReclaimDrawer")
     }
 
+    private static let rowLimit = 40
+
+    private var headline: QuickReclaimReport.Headline { report.headline }
+
     private var headerBar: some View {
         Button {
             withAnimation(A11y.reduceMotion ? nil : .easeOut(duration: 0.18)) {
@@ -71,15 +75,20 @@ struct QuickReclaimDrawer: View {
             HStack(spacing: 8) {
                 Image(systemName: "dial.medium")
                     .foregroundStyle(.tint)
-                Text("Safe to clear")
+                Text(headline.title)
                     .font(.callout.weight(.semibold))
-                Text(ByteFormatter.formatFileSize(report.totalBytes))
+                Text(ByteFormatter.formatFileSize(headline.bytes))
                     .font(.system(.callout, design: .monospaced).weight(.medium))
                     .monospacedDigit()
                     .foregroundStyle(.primary)
-                Text("· \(report.items.count) items")
+                Text("· \(headline.count) items")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if headline.reviewCount > 0 {
+                    Text("· \(headline.reviewCount) to review")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer()
                 Text(isExpanded ? "Hide" : "Review")
                     .font(.caption.weight(.medium))
@@ -118,8 +127,14 @@ struct QuickReclaimDrawer: View {
             }
             .padding(.horizontal, 4)
 
-            ForEach(items) { item in
+            ForEach(items.prefix(Self.rowLimit)) { item in
                 itemRow(item, tint: tint)
+            }
+            if items.count > Self.rowLimit {
+                Text("and \(items.count - Self.rowLimit) smaller")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
             }
         }
     }
