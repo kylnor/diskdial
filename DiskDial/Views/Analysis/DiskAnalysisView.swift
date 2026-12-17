@@ -18,6 +18,7 @@ struct DiskAnalysisView: View {
     @State var currentPath: String
     @State var history = NavigationHistory()
     @State var pendingFocus: String?
+    @State private var restoredSelection: String?
     @State private var hasInitiallyScanned = false
     @State var searchText = ""
     @State var searchPresented = false
@@ -161,8 +162,10 @@ struct DiskAnalysisView: View {
             if let highlight = dialHighlightPath, !paths.contains(highlight) {
                 dialHighlightPath = nil
             }
-            let folder = paths.count == 1 ? visibleItems.first { paths.contains($0.path) && $0.isDirectory } : nil
-            analyzer.focusChart(on: folder?.path)
+            let isRestored = restoredSelection.map { paths == [$0] } ?? false
+            restoredSelection = nil
+            // Going back marks the folder you left. The dial is closing it and must not open it again.
+            if !isRestored { previewSelection() }
         }
         .onChange(of: navigationRequest) { _, request in
             guard let request else { return }
@@ -180,7 +183,10 @@ struct DiskAnalysisView: View {
             selectionAnchor = nil
             if let focus = pendingFocus {
                 pendingFocus = nil
-                if !focus.hasPrefix("::") { selectedPaths = [focus] }
+                if !focus.hasPrefix("::") {
+                    restoredSelection = focus
+                    selectedPaths = [focus]
+                }
                 selectionAnchor = focus
             }
         }
@@ -261,11 +267,18 @@ struct DiskAnalysisView: View {
                     scanStartDate: analyzer.scanStartDate,
                     scanDuration: analyzer.scanDuration
                 ) {
-                    EmptyView()
+                    if let selectedItem {
+                        ItemExplanationStrip(item: ExplainedItem(selectedItem))
+                    }
                 }
             } else if analyzer.isScanning {
-                ProgressView("Preparing scan…")
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 8) {
+                    IndeterminateSpinner(diameter: 18, lineWidth: 2)
+                    Text("Preparing scan…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 emptyStateView
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -392,6 +405,12 @@ struct DiskAnalysisView: View {
         }
     }
 
+    private var selectedItem: FolderItem? {
+        guard selectedPaths.count == 1 else { return nil }
+        return visibleItems.first { selectedPaths.contains($0.path) && !$0.path.hasPrefix("::") }
+    }
+
+    /// The dial's size depends only on this pane. Nothing that comes and goes may share its column.
     @ViewBuilder
     private var inspectorPane: some View {
         VStack(spacing: 0) {
@@ -401,6 +420,7 @@ struct DiskAnalysisView: View {
                         root: chartRoot,
                         freeBytes: chartFreeBytes,
                         highlightedPath: dialHighlightPath,
+                        isLive: analyzer.isScanning,
                         onSelectDirectory: { navigateLeavingSearch(to: $0) },
                         onSelectCenter: {
                             if chartRoot.path != currentPath {
@@ -414,8 +434,7 @@ struct DiskAnalysisView: View {
                         }
                     )
                 } else if analyzer.isScanning || !analyzer.rootItems.isEmpty {
-                    ProgressView()
-                        .controlSize(.small)
+                    IndeterminateSpinner(diameter: 16, lineWidth: 1.8)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Color.clear
@@ -423,10 +442,6 @@ struct DiskAnalysisView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(8)
-            if selectedPaths.count == 1, let item = visibleItems.first(where: { selectedPaths.contains($0.path) && !$0.path.hasPrefix("::") }) {
-                Divider()
-                ItemExplanationStrip(item: ExplainedItem(item))
-            }
         }
         .padding(.bottom, Self.collectorReservedHeight)
         .overlay(alignment: .bottom) {
@@ -452,6 +467,14 @@ struct DiskAnalysisView: View {
               let capacity = volumeCapacity, capacity.available > 0
         else { return nil }
         return capacity.available
+    }
+
+    /// Opens the selected folder on the dial without leaving the folder the list shows.
+    func previewSelection() {
+        let folder = selectedPaths.count == 1
+            ? visibleItems.first { selectedPaths.contains($0.path) && $0.isDirectory }
+            : nil
+        analyzer.focusChart(on: folder?.path)
     }
 
     private func handleCollectorDrop(_ files: [CollectedFile], at location: CGPoint) -> Bool {

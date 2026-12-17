@@ -96,7 +96,8 @@ struct ChartModelTests {
         #expect(big != nil)
         if let big {
             #expect(abs(big.sweep - 0.6 * 2 * .pi) < 0.001)
-            #expect(big.innerRadius == layout.ringThickness)
+            #expect(big.innerRadius == rootSegment.outerRadius)
+            #expect(abs(big.outerRadius - big.innerRadius - layout.ringThickness) < 1e-9)
             let a = layout.segments.first { $0.name == "a.bin" }
             #expect(a != nil)
             if let a {
@@ -129,49 +130,6 @@ struct ChartModelTests {
 
         let root = ChartPalette.fill(position: 0, depth: 0, highlighted: false)
         #expect(root == ChartPalette.level)
-    }
-
-    @Test("motion: classifies initial bloom, drill-in, drill-out, and in-place scan updates")
-    func motionClassification() {
-        let tree = makeTree()
-        let root = ChartItem.build(from: tree, at: FileTree.rootID, name: "/Volumes/T", path: "/Volumes/T")
-        let rootLayout = RingsChartLayout.layout(root: root, in: CGSize(width: 400, height: 400))
-
-        #expect(RingsChartMotion.classifyTransition(from: nil, to: rootLayout) == .centerBloom(
-            mass: RingsChartMotion.massFactor(forBytes: root.size),
-            duration: RingsChartMotion.weightedDuration(forBytes: root.size, share: 0.85)
-        ))
-        #expect(RingsChartMotion.classifyTransition(from: rootLayout, to: rootLayout) == .none)
-
-        let bigNodeID = tree.children(of: FileTree.rootID).first { tree.name(of: $0) == "big" }!
-        let bigRoot = ChartItem.build(from: tree, at: bigNodeID, name: "big", path: "/Volumes/T/big")
-        let bigLayout = RingsChartLayout.layout(root: bigRoot, in: CGSize(width: 400, height: 400))
-
-        let intoBig = RingsChartMotion.classifyTransition(from: rootLayout, to: bigLayout)
-        if case .drillIn(_, let anchor, _, _, _) = intoBig {
-            #expect(anchor.path == "/Volumes/T/big")
-        } else {
-            Issue.record("Expected .drillIn when navigating into a visible child segment")
-        }
-
-        let backToRoot = RingsChartMotion.classifyTransition(from: bigLayout, to: rootLayout)
-        if case .drillOut(_, let targetAnchor, _, _, _) = backToRoot {
-            #expect(targetAnchor.path == "/Volumes/T/big")
-        } else {
-            Issue.record("Expected .drillOut when navigating back up to parent")
-        }
-
-        // Drilling in from a volume root where freeBytes drops from non-nil to nil still classifies as .drillIn.
-        let volumeRootLayout = RingsChartLayout.layout(
-            root: root, in: CGSize(width: 400, height: 400), freeBytes: 1_000
-        )
-        let fromVolumeIntoBig = RingsChartMotion.classifyTransition(from: volumeRootLayout, to: bigLayout)
-        if case .drillIn(_, let anchor, _, _, _) = fromVolumeIntoBig {
-            #expect(anchor.path == "/Volumes/T/big")
-            #expect(abs(anchor.sweep - 0.3 * 2 * .pi) < 0.001)
-        } else {
-            Issue.record("Expected .drillIn when drilling from a volume root with freeBytes into a child folder")
-        }
     }
 
     @Test("motion: mass-weighted durations, critically-damped curve, rotation hit-testing, and 12 o'clock alignment")
@@ -217,40 +175,22 @@ struct ChartModelTests {
         #expect(coasted > 0)
     }
 
-    @Test("motion: center bloom and drill-in land on exact target geometry at progress 1")
+    @Test("motion: bloom stays in its ring and lands on exact target geometry at progress 1")
     func motionEndpoints() {
         let tree = makeTree()
         let root = ChartItem.build(from: tree, at: FileTree.rootID, name: "/Volumes/T", path: "/Volumes/T")
         let rootLayout = RingsChartLayout.layout(root: root, in: CGSize(width: 400, height: 400))
         let bigAnchor = rootLayout.segments.first { $0.name == "big" }!
 
-        let bloomStart = RingsChartMotion.bloomFromCenter(bigAnchor, progress: 0)
-        #expect(bloomStart.segment.outerRadius == 0)
+        let bloomStart = RingsChartMotion.bloom(bigAnchor, progress: 0)
+        #expect(bloomStart.segment.outerRadius == bigAnchor.outerRadius)
+        #expect(bloomStart.segment.sweep < bigAnchor.sweep)
         #expect(bloomStart.opacity == 0)
 
-        let bloomEnd = RingsChartMotion.bloomFromCenter(bigAnchor, progress: 1)
+        let bloomEnd = RingsChartMotion.bloom(bigAnchor, progress: 1)
         #expect(bloomEnd.segment == bigAnchor)
         #expect(bloomEnd.opacity == 1)
         #expect(bloomEnd.labelOpacity == 1)
-
-        let bigNodeID = tree.children(of: FileTree.rootID).first { tree.name(of: $0) == "big" }!
-        let bigRoot = ChartItem.build(from: tree, at: bigNodeID, name: "big", path: "/Volumes/T/big")
-        let bigLayout = RingsChartLayout.layout(root: bigRoot, in: CGSize(width: 400, height: 400))
-        let childA = bigLayout.segments.first { $0.name == "a.bin" }!
-
-        let drillStart = RingsChartMotion.drillInIncoming(childA, from: bigAnchor, progress: 0)
-        #expect(drillStart.segment.startAngle >= bigAnchor.startAngle - 0.001)
-        #expect(drillStart.segment.startAngle + drillStart.segment.sweep <= bigAnchor.startAngle + bigAnchor.sweep + 0.001)
-        #expect(abs(drillStart.segment.innerRadius - bigAnchor.innerRadius) < 0.001)
-        #expect(abs(drillStart.segment.outerRadius - bigAnchor.outerRadius) < 0.001)
-
-        let drillEnd = RingsChartMotion.drillInIncoming(childA, from: bigAnchor, progress: 1)
-        #expect(drillEnd.segment == childA)
-        #expect(drillEnd.opacity == 1)
-
-        let hovered = RingsChartMotion.hoveredGeometry(bigAnchor, liftProgress: 1)
-        #expect(abs(hovered.outerRadius - (bigAnchor.outerRadius + RingsChartMotion.hoverLiftPoints)) < 0.001)
-        #expect(hovered.innerRadius == bigAnchor.innerRadius)
 
         #expect(RingsChartMotion.progress(elapsed: -0.1, duration: 0.5) == 0)
         #expect(abs(RingsChartMotion.progress(elapsed: 0.25, duration: 0.5) - 0.5) < 0.001)

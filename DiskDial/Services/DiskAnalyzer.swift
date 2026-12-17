@@ -340,9 +340,36 @@ final class DiskAnalyzer {
 
     private var pendingChartNode: FileTree.NodeID?
     private var chartRebuildScheduled = false
+    private var lastPartialChartBuildTime: Double = -.infinity
+    private var deferredPartialChartTask: Task<Void, Never>?
+    private static let partialChartPaceInterval: Double = 0.32
 
     private func scheduleChartRebuild(for node: FileTree.NodeID) {
         pendingChartNode = node
+        if resultIsPartial && isScanning {
+            let now = ProcessInfo.processInfo.systemUptime
+            let elapsed = now - lastPartialChartBuildTime
+            if elapsed < Self.partialChartPaceInterval {
+                guard deferredPartialChartTask == nil else { return }
+                let delay = Self.partialChartPaceInterval - elapsed
+                deferredPartialChartTask = Task { @MainActor [weak self] in
+                    try? await Task.sleep(for: .seconds(delay))
+                    guard !Task.isCancelled, let self else { return }
+                    self.deferredPartialChartTask = nil
+                    guard let pending = self.pendingChartNode else { return }
+                    self.pendingChartNode = nil
+                    self.lastPartialChartBuildTime = ProcessInfo.processInfo.systemUptime
+                    self.rebuildChartRoot(for: pending)
+                }
+                return
+            }
+            deferredPartialChartTask?.cancel()
+            deferredPartialChartTask = nil
+            lastPartialChartBuildTime = now
+        } else {
+            deferredPartialChartTask?.cancel()
+            deferredPartialChartTask = nil
+        }
         guard !chartRebuildScheduled else { return }
         chartRebuildScheduled = true
         Task { @MainActor [weak self] in
@@ -380,6 +407,9 @@ final class DiskAnalyzer {
     }
 
     private func setChartRoot(_ item: ChartItem?) {
+        deferredPartialChartTask?.cancel()
+        deferredPartialChartTask = nil
+        lastPartialChartBuildTime = -.infinity
         chartBuildTask?.cancel()
         chartBuildTask = nil
         chartRoot = item

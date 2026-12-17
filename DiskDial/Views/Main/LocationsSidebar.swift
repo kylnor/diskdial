@@ -137,12 +137,11 @@ private struct LocationRow: View {
                 }
 
                 if location.totalBytes > 0 {
-                    Gauge(value: Double(location.usedBytes), in: 0...Double(location.totalBytes)) {
-                        EmptyView()
-                    }
-                    .gaugeStyle(.accessoryLinearCapacity)
-                    .controlSize(.mini)
-                    .tint(.secondary)
+                    LinearCapacityBar(
+                        fraction: Double(location.usedBytes) / Double(location.totalBytes),
+                        tint: .secondary,
+                        height: 3.5
+                    )
 
                     ViewThatFits(in: .horizontal) {
                         Text("\(ByteFormatter.formatCapacity(location.availableBytes)) available of \(location.formattedTotalStorage)")

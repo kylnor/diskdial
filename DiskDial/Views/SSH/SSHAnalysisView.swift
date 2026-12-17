@@ -81,9 +81,12 @@ struct SSHAnalysisView: View {
                                            onSelectDirectory: navigate, onSelectCenter: resetChartOrGoUp)
                                 .environment(chartCollector)
                         }
-                        if selected.count == 1, let path = selected.first, let entry = model.snapshot?.entries[path] {
-                            ItemExplanationStrip(item: explained(entry))
+                        ZStack {
+                            if selected.count == 1, let path = selected.first, let entry = model.snapshot?.entries[path] {
+                                ItemExplanationStrip(item: explained(entry))
+                            }
                         }
+                        .frame(height: ItemExplanationStrip.height)
                         Text("\(ByteFormatter.formatFileSize(chart?.size ?? model.bytes)) in \(chartPath.isEmpty ? "scanned files" : "this folder")")
                             .font(.headline).monospacedDigit()
                         Text("Allocated file bytes. Hard links counted once; other mounted filesystems are excluded.")
