@@ -13033,7 +13033,7 @@
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dodaje datoteke aplikacija iz vaše knjižnice: %@"
+            "value" : "Dodaje datoteke aplikacija iz vaše mape Medijateka: %@"
           }
         },
         "hu" : {
@@ -13105,13 +13105,13 @@
         "ro" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Adaugă fișiere ale aplicațiilor din Biblioteca ta: %@"
+            "value" : "Adaugă fișiere ale aplicațiilor din Biblioteca dvs.: %@"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Добавляет файлы приложений из вашей папки «Библиотеки»: %@"
+            "value" : "Добавляет файлы приложений из вашей папки «Библиотека»: %@"
           }
         },
         "sk" : {
@@ -13141,7 +13141,7 @@
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Додає файли програм із вашої папки «Бібліотеки»: %@"
+            "value" : "Додає файли програм із вашої папки «Бібліотека»: %@"
           }
         },
         "vi" : {
@@ -13153,7 +13153,7 @@
         "zh-HK" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "從你的資料庫加入 App 檔案：%@"
+            "value" : "從你的「資源庫」加入 App 檔案：%@"
           }
         },
         "zh-Hans" : {
@@ -13165,7 +13165,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "從你的資料庫加入 App 檔案：%@"
+            "value" : "從你的「資源庫」加入 App 檔案：%@"
           }
         }
       }
@@ -124427,7 +124427,7 @@
         "hr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "„%@” nije moguće izbrisati: to je vaša mapa Knjižnica"
+            "value" : "„%@” nije moguće izbrisati: to je vaša mapa Medijateka"
           }
         },
         "hu" : {
@@ -124505,7 +124505,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Нельзя удалить «%@»: это ваша папка «Библиотеки»"
+            "value" : "Нельзя удалить «%@»: это ваша папка «Библиотека»"
           }
         },
         "sk" : {
@@ -124535,7 +124535,7 @@
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Неможливо видалити «%@»: це ваша папка «Бібліотеки»"
+            "value" : "Неможливо видалити «%@»: це ваша папка «Бібліотека»"
           }
         },
         "vi" : {
@@ -124547,7 +124547,7 @@
         "zh-HK" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「%@」是你的「資料庫」，無法刪除"
+            "value" : "「%@」是你的「資源庫」，無法刪除"
           }
         },
         "zh-Hans" : {
@@ -124559,7 +124559,7 @@
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「%@」是你的「資料庫」，無法刪除"
+            "value" : "「%@」是你的「資源庫」，無法刪除"
           }
         }
       }
