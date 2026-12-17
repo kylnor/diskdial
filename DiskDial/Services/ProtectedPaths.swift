@@ -5,7 +5,7 @@ enum ProtectedPaths {
         "/", "/System", "/Library", "/usr", "/bin", "/sbin", "/private",
         "/etc", "/var", "/tmp", "/cores", "/opt", "/dev", "/Network",
         "/Volumes", "/Applications", "/Users",
-        "/System/Volumes", "/System/Applications", "/System/Library",
+        "/System/Volumes", "/System/Applications", "/System/Library", "/Library/Caches",
     ]
 
     enum Reason: Equatable {

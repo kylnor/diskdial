@@ -20,8 +20,6 @@ struct ContentView: View {
     }
     @State private var isChoosingFolder = false
     @State private var columnVisibility = NavigationSplitViewVisibility.all
-    @State private var didSelectInitialLocation = false
-    @AppStorage("last_location") private var lastLocation = ""
     @State private var navigationRequest: NavigationRequest?
     @State private var restoringSelection = false
 
@@ -79,10 +77,6 @@ struct ContentView: View {
         .onChange(of: selection) { _, path in
             Task { @MainActor in open(path) }
         }
-        .onChange(of: active?.path) { _, path in
-            if let path { lastLocation = path }
-        }
-
         .onAppear {
             let args = ProcessInfo.processInfo.arguments
             func value(_ key: String) -> String? {
@@ -223,25 +217,6 @@ struct ContentView: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func selectInitialLocation() {
-        guard selection == nil, !didSelectInitialLocation, !deviceMonitor.devices.isEmpty else { return }
-        didSelectInitialLocation = true
-        let canOpen = { (location: DeviceInfo) in
-            !ScanAccess.isSandboxed || scanAccess.isGranted(location.path)
-        }
-        let locations = deviceMonitor.devices + folderLocations
-        if let last = locations.first(where: { $0.path == lastLocation }),
-           Self.isInternal(last.path), canOpen(last) {
-            selection = last.path
-        } else if let computer = deviceMonitor.devices.first(where: { $0.path == "/" }), canOpen(computer) {
-            selection = computer.path
-        }
-    }
-
-    private static func isInternal(_ path: String) -> Bool {
-        path != "/Volumes" && !path.hasPrefix("/Volumes/")
     }
 
     private var savedFolderPaths: [String] {

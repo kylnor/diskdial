@@ -24,9 +24,10 @@ The left pane lists files and folders largest first. The right pane renders a ma
 
 After a local scan finishes, a compact **Safe to clear** bar appears at the bottom of the list when reclaimable caches or installers are detected.
 
-- Expand it to see items grouped into **Regenerates automatically** (app caches, Xcode `DerivedData`, `node_modules`, `.next`, `.build`, Rust `target`, project `build` folders, Homebrew/npm/pip/Cargo caches) and **Review first** (Xcode `Archives`, simulators, Docker disk image, `.dmg`/`.pkg` installers in `Downloads`).
+- Expand it to see items grouped into **Regenerates automatically** (app caches, Xcode `DerivedData`, Homebrew/npm/pip/Cargo caches, and `node_modules`, `.next`, `.build` or Rust `target` folders that sit beside their project file) and **Review first** (Trash, logs, Xcode `Archives`, simulators, Docker disk image, Python environments, project `build` folders, `.dmg`/`.pkg` installers in `Downloads`).
 - Click any item to rotate its wedge straight to 12 o'clock on the dial.
-- Use the Finder icon to inspect it, or click the Trash icon to move it to Trash via macOS (`NSWorkspace.shared.recycle`). DiskDial never silently `rm -rf`s anything and keeps system-protected paths out of the list.
+- Use the Finder icon to inspect it, or click the Trash icon to move it to the Trash. Nothing in this list is ever deleted permanently. System-protected paths and folders that belong to installed apps or tools stay off it.
+- The size on the closed bar counts only what regenerates automatically. Items to review are counted separately.
 
 ## 4. Ask "What is this?"
 
@@ -41,7 +42,7 @@ Opening-record coverage is always shown explicitly. A missing opening record nev
 
 DiskDial never deletes automatically.
 
-- **Local files:** Drag items into the Collector bar at the bottom right (or select them and press the collect shortcut), review the list, and move them to Trash.
+- **Local files:** Drag items into the Collector bar at the bottom right (or select them and press the collect shortcut), review the list, and move them to the Trash. The same bar also offers **Permanently Delete**, which asks first and cannot be undone.
 - **Remote SSH files:** Select items, open cleanup review, inspect the exact paths, and type the SSH hostname to confirm. Remote deletion is permanent (there is no remote Trash). DiskDial validates the scanned identity of every selected descendant before deleting anything; changed files, remounted roots, or scan coverage gaps block cleanup.
 
 ## 6. Connect over SSH

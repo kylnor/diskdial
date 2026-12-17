@@ -371,8 +371,10 @@ extension DiskAnalysisView {
 
     private func showContents(of path: String) -> Bool {
         if analyzer.navigateToPath(path) { return true }
-        guard !analyzer.isScanning, !path.hasPrefix("::") else { return false }
-        Task { await analyzer.scanDirectory(path) }
+        guard !analyzer.isScanning, !path.hasPrefix("::"),
+              FileManager.default.fileExists(atPath: path) else { return false }
+        let isInside = path.hasPrefix(rootPath.directoryPrefix)
+        Task { await analyzer.scanDirectory(isInside ? rootPath : path, stayingAt: path) }
         return true
     }
 }

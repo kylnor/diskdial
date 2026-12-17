@@ -102,6 +102,9 @@ enum KnownPathMatcher {
         }
         if let best = candidates.max(by: { $0.0.count < $1.0.count }) { return best.1 }
 
+        // A copy that ships inside an app or a system-wide install is part of that software. Nothing rebuilds it.
+        guard !isInsideInstalledSoftware(normalized) else { return nil }
+
         // Only exact, distinctive tool directory names; generic cache/tmp/dist names do not qualify.
         let tools: [String: (String, String)] = [
             "node_modules": ("Node.js dependencies", "Node.js package managers"),
@@ -125,6 +128,25 @@ enum KnownPathMatcher {
             }
         }
         return nil
+    }
+
+    private static let installRoots = ["/opt", "/usr", "/applications", "/library", "/system"]
+    private static let bundleExtensions: Set<String> = [
+        "appex", "bundle", "framework", "kext", "plugin", "xpc",
+    ]
+
+    /// Whether the path sits in a system-wide install folder, on this disk or a mounted one, or below a macOS bundle.
+    static func isInsideInstalledSoftware(_ path: String) -> Bool {
+        var lower = path.lowercased()
+        let parts = lower.split(separator: "/")
+        if parts.count > 2, parts[0] == "volumes" { lower = "/" + parts.dropFirst(2).joined(separator: "/") }
+        if installRoots.contains(where: { lower == $0 || lower.hasPrefix($0 + "/") }) { return true }
+        // An app holds "Contents". A folder that is only named after a .app web address does not.
+        if lower.contains(".app/contents/") { return true }
+        return lower.split(separator: "/").dropLast().contains {
+            // ".bundle" alone is Ruby's settings folder. NSString reports no extension for it.
+            bundleExtensions.contains((String($0) as NSString).pathExtension)
+        }
     }
 
     private static func catalogEntry(named name: String) -> KnownPathEntry {

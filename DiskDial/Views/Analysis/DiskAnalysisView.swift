@@ -446,9 +446,7 @@ struct DiskAnalysisView: View {
         .padding(.bottom, Self.collectorReservedHeight)
         .overlay(alignment: .bottom) {
             CollectorBar(collector: collector, isTargeted: isCollectorTargeted) { _ in
-                history.reset()
-                currentPath = rootPath
-                Task { await analyzer.scanDirectory(rootPath) }
+                refresh()
             }
         }
         .coordinateSpace(.collectorDrop)
@@ -500,11 +498,10 @@ struct DiskAnalysisView: View {
         return true
     }
 
+    /// Rescans the whole location and stays in the folder on screen.
     private func refresh() {
         metadataStore.removeAll()
-        Task {
-            await analyzer.scanDirectory(currentPath.hasPrefix("::") ? rootPath : currentPath)
-        }
+        Task { await analyzer.scanDirectory(rootPath, stayingAt: currentPath) }
     }
 
     private func focusQuickReclaimItem(_ item: QuickReclaimItem) {
