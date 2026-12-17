@@ -86,22 +86,29 @@ struct QuickReclaimDrawer: View {
                         .foregroundStyle(.secondary)
                     Spacer()
                 } else {
-                    Text(headline.title)
-                        .font(.callout.weight(.semibold))
-                    Text(ByteFormatter.formatFileSize(headline.bytes))
-                        .font(.system(.callout, design: .monospaced).weight(.medium))
-                        .monospacedDigit()
-                        .foregroundStyle(.primary)
-                    Text(verbatim: "· " + String(localized: "\(headline.count) items"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    if headline.reviewCount > 0 {
-                        Text(verbatim: "· " + String(localized: "\(headline.reviewCount) to review"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    Group {
+                        Text(headline.title)
+                            .font(.callout.weight(.semibold))
+                        Text(ByteFormatter.formatFileSize(headline.bytes))
+                            .font(.system(.callout, design: .monospaced).weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.primary)
                     }
-                    Spacer()
+                    .layoutPriority(1)
+                    // In a narrow window the counts go before the title is cut short.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) {
+                            itemCount
+                            if headline.reviewCount > 0 { reviewCount }
+                        }
+                        itemCount
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     DrawerHeader.Toggle(title: "Review", isExpanded: isExpanded)
+                        .layoutPriority(1)
                 }
             }
             .lineLimit(1)
@@ -112,6 +119,14 @@ struct QuickReclaimDrawer: View {
         .buttonStyle(.plain)
         .allowsHitTesting(!report.items.isEmpty)
         .accessibilityIdentifier("quickReclaimToggle")
+    }
+
+    private var itemCount: some View {
+        Text(verbatim: "· " + String(localized: "\(headline.count) items"))
+    }
+
+    private var reviewCount: some View {
+        Text(verbatim: "· " + String(localized: "\(headline.reviewCount) to review"))
     }
 
     private func tierSection(
