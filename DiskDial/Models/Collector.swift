@@ -211,35 +211,21 @@ final class Collector {
                 }.value
                 guard let self else { return }
                 self.restricted[appPath] = discovery.restricted
-                self.discovered[appPath] = await self.sizedFiles(for: discovery.candidates, appPath: appPath)
+                self.discovered[appPath] = await RelatedFiles.sizedFiles(
+                    for: discovery.candidates, appPath: appPath, knownSize: self.knownSize
+                )
                 self.lookups[appPath] = nil
             }
         }
     }
 
-    private func sizedFiles(for candidates: [RelatedFiles.Candidate], appPath: String) async -> [CollectedFile] {
-        guard !candidates.isEmpty else { return [] }
-        var sizes: [String: Int64] = [:]
-        if let knownSize {
-            for candidate in candidates { sizes[candidate.path] = knownSize(candidate.path) }
+    /// Takes out what an uninstall has already moved to the Trash.
+    func forget(_ paths: Set<String>) {
+        let count = items.count
+        items.removeAll { item in
+            paths.contains(item.path) || paths.contains { item.path.hasPrefix($0 + "/") }
         }
-        let missing = candidates.map(\.path).filter { sizes[$0] == nil }
-        if !missing.isEmpty {
-            let measured = await Task.detached(priority: .userInitiated) {
-                await RelatedFiles.measure(missing)
-            }.value
-            sizes.merge(measured) { $1 }
-        }
-        return candidates.map { candidate in
-            CollectedFile(
-                path: candidate.path,
-                name: (candidate.path as NSString).lastPathComponent,
-                size: sizes[candidate.path] ?? 0,
-                isDirectory: candidate.isDirectory,
-                relatedKind: candidate.kind,
-                relatedApp: appPath
-            )
-        }
+        if items.count != count { undoStack.removeAll() }
     }
 
     func contains(path: String) -> Bool { items.contains { $0.path == path } }

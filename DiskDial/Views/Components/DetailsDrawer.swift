@@ -30,6 +30,7 @@ struct DetailsDrawer: View {
     let contentHeight: CGFloat
     @Binding var isExpanded: Bool
     let onSelect: (FolderItem) -> Void
+    let onUninstall: (FolderItem) -> Void
 
     @Environment(Collector.self) private var collector
     @Environment(ItemExplainer.self) private var itemExplainer
@@ -117,12 +118,17 @@ struct DetailsDrawer: View {
                     kind: subject.item.isDirectory ? nil : FileKind.description(for: subject.item),
                     hiddenPaths: collector.pathSet,
                     collector: collector,
-                    onSelect: onSelect
+                    onSelect: onSelect,
+                    onUninstall: canUninstall(shown) ? { onUninstall(subject.item) } : nil
                 )
                 .id(shown.path)
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private func canUninstall(_ shown: Shown) -> Bool {
+        !subject.isGroup && shown.path == subject.item.path && AppUninstall.isOffered(for: subject.item)
     }
 
     /// Shows what the names alone say right away, then looks through folders no rule knows.
@@ -159,11 +165,13 @@ struct DetailsList: View {
     var hiddenPaths: Set<String> = []
     let collector: Collector
     let onSelect: (FolderItem) -> Void
+    /// Set when the item is an app that can be uninstalled.
+    var onUninstall: (() -> Void)?
 
     var body: some View {
         let rows = details.rows.filter { !hiddenPaths.contains($0.item.path) }
         LazyVStack(alignment: .leading, spacing: 0) {
-            if details.meaning != nil || details.verdict != nil {
+            if details.meaning != nil || details.verdict != nil || onUninstall != nil {
                 summary
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
@@ -197,6 +205,12 @@ struct DetailsList: View {
                 Text(note)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+            if let onUninstall {
+                Button("Uninstall…", action: onUninstall)
+                    .controlSize(.small)
+                    .padding(.top, 4)
+                    .accessibilityIdentifier("uninstallButton")
             }
         }
         .fixedSize(horizontal: false, vertical: true)

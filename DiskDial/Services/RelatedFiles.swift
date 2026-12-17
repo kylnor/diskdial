@@ -27,7 +27,8 @@ enum RelatedFiles {
 
         var mayHoldUserData: Bool {
             switch self {
-            case .applicationSupport, .container, .groupContainer: true
+            // Some apps keep projects in their web data, and people put their own scripts next to an app's.
+            case .applicationSupport, .container, .groupContainer, .webData, .scripts: true
             default: false
             }
         }
@@ -41,7 +42,36 @@ enum RelatedFiles {
 
     struct Discovery: Sendable {
         var candidates: [Candidate] = []
+        /// Items that stay because removing them needs an administrator password.
         var restricted: [String] = []
+        /// Another installed copy that still uses these files. Nothing else is listed then.
+        var otherCopy: String?
+    }
+
+    /// Where an app's files can be, and what macOS knows about the app. Tests point this at a temporary folder.
+    struct Places: Sendable {
+        var userLibrary: String
+        var systemLibrary: String
+        var caches: String?
+        var temporary: String?
+        var host: String?
+        var otherCopy: @Sendable (_ bundleID: String, _ appPath: String) -> String?
+        var signing: @Sendable (_ appPath: String) -> Signing
+
+        static let live = Places(
+            userLibrary: UserHome.path + "/Library",
+            systemLibrary: "/Library",
+            caches: userCacheDirectory,
+            temporary: userTemporaryDirectory,
+            host: hostUUID,
+            otherCopy: { installedCopy(bundleID: $0, besides: $1) },
+            signing: { RelatedFiles.signing(ofAppAt: $0) }
+        )
+    }
+
+    struct Signing: Sendable {
+        var groups: [String] = []
+        var team: String?
     }
 
     static func isAppBundle(_ path: String, isDirectory: Bool) -> Bool {
@@ -52,23 +82,26 @@ enum RelatedFiles {
         infoPlist(ofBundleAt: path)?["CFBundleIdentifier"] as? String
     }
 
-    static func discover(appAt appPath: String) -> Discovery {
+    static func discover(appAt appPath: String, in places: Places = .live) -> Discovery {
         guard let info = infoPlist(ofBundleAt: appPath),
-              let bundleID = info["CFBundleIdentifier"] as? String, !bundleID.isEmpty,
-              !isInstalledElsewhere(bundleID: bundleID, besides: appPath)
+              let bundleID = info["CFBundleIdentifier"] as? String, isPlainName(bundleID)
         else { return Discovery() }
+        if let copy = places.otherCopy(bundleID, appPath) { return Discovery(otherCopy: copy) }
 
         let fileName = ((appPath as NSString).lastPathComponent as NSString).deletingPathExtension
         let ids = ownedIdentifiers(mainID: bundleID, appPath: appPath)
         let names = Set([fileName, info["CFBundleName"] as? String, info["CFBundleDisplayName"] as? String]
             .compactMap { $0 }
-            .filter { $0.count >= 3 && !$0.contains("/") && !$0.hasPrefix(".") })
+            .filter { $0.count >= 3 && isPlainName($0) })
 
-        let library = UserHome.path + "/Library"
+        let library = places.userLibrary
+        let systemLibrary = places.systemLibrary
         var found: [String: Candidate] = [:]
         var restricted: [String] = []
+        var seen = Set<FileID>()
         func consider(_ path: String, _ kind: Kind) {
-            guard found[path] == nil, !restricted.contains(path) else { return }
+            // "Zoom" and "zoom" are one folder on a disk that ignores case.
+            guard let id = FileID(path), seen.insert(id).inserted else { return }
             switch item(at: path) {
             case .deletable(let isDirectory): found[path] = Candidate(path: path, isDirectory: isDirectory, kind: kind)
             case .restricted: restricted.append(path)
@@ -91,31 +124,31 @@ enum RelatedFiles {
             consider("\(library)/HTTPStorages/\(id).binarycookies", .cookies)
             consider("\(library)/WebKit/\(id)", .webData)
             consider("\(library)/Cookies/\(id).binarycookies", .cookies)
-            if let host = hostUUID {
+            if let host = places.host {
                 consider("\(library)/Preferences/ByHost/\(id).\(host).plist", .preferences)
             }
-            consider("/Library/Application Support/\(id)", .applicationSupport)
-            consider("/Library/Preferences/\(id).plist", .preferences)
+            consider("\(systemLibrary)/Application Support/\(id)", .applicationSupport)
+            consider("\(systemLibrary)/Preferences/\(id).plist", .preferences)
         }
 
         for name in names {
             consider("\(library)/Application Support/\(name)", .applicationSupport)
             consider("\(library)/Caches/\(name)", .caches)
             consider("\(library)/Logs/\(name)", .logs)
-            consider("/Library/Application Support/\(name)", .applicationSupport)
+            consider("\(systemLibrary)/Application Support/\(name)", .applicationSupport)
         }
 
-        if let cache = userCacheDirectory {
+        if let cache = places.caches {
             for id in ids { consider("\(cache)/\(id)", .caches) }
             for child in children(of: cache) where ids.contains(where: { child.hasSuffix("+" + $0) }) {
                 consider("\(cache)/\(child)", .caches)
             }
         }
-        if let temporary = userTemporaryDirectory {
+        if let temporary = places.temporary {
             for id in ids { consider("\(temporary)/\(id)", .temporary) }
         }
 
-        for (group, owned) in appGroups(ofAppAt: appPath, ownedIDs: ids) {
+        for (group, owned) in appGroups(of: places.signing(appPath), ownedIDs: ids) {
             let container = "\(library)/Group Containers/\(group)"
             if owned {
                 consider(container, .groupContainer)
@@ -127,7 +160,7 @@ enum RelatedFiles {
             }
         }
 
-        for directory in ["\(library)/LaunchAgents", "/Library/LaunchAgents", "/Library/LaunchDaemons"] {
+        for directory in ["\(library)/LaunchAgents", "\(systemLibrary)/LaunchAgents", "\(systemLibrary)/LaunchDaemons"] {
             for agent in launchAgents(in: directory, ownedIDs: ids, appPath: appPath) {
                 consider(agent, .launchAgent)
             }
@@ -165,6 +198,51 @@ enum RelatedFiles {
         }
     }
 
+    static func sizedFiles(
+        for candidates: [Candidate], appPath: String, knownSize: (@MainActor (String) -> Int64?)?
+    ) async -> [CollectedFile] {
+        guard !candidates.isEmpty else { return [] }
+        var sizes: [String: Int64] = [:]
+        if let knownSize {
+            for candidate in candidates { sizes[candidate.path] = await knownSize(candidate.path) }
+        }
+        let missing = candidates.map(\.path).filter { sizes[$0] == nil }
+        if !missing.isEmpty { sizes.merge(await measure(missing)) { $1 } }
+        return candidates.map { candidate in
+            CollectedFile(
+                path: candidate.path,
+                name: (candidate.path as NSString).lastPathComponent,
+                size: sizes[candidate.path] ?? 0,
+                isDirectory: candidate.isDirectory,
+                relatedKind: candidate.kind,
+                relatedApp: appPath
+            )
+        }
+    }
+
+    /// macOS calls a folder you do not own deletable, then refuses to move it to the Trash.
+    static func needsAdministrator(_ path: String) -> Bool {
+        if case .restricted = item(at: path) { return true }
+        return false
+    }
+
+    private struct FileID: Hashable {
+        let device: dev_t
+        let inode: ino_t
+
+        init?(_ path: String) {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return nil }
+            device = info.st_dev
+            inode = info.st_ino
+        }
+    }
+
+    /// Names come out of the app's own files. One like "../Documents" must not lead out of the Library.
+    private static func isPlainName(_ name: String) -> Bool {
+        !name.isEmpty && !name.contains("/") && !name.contains("\0") && !name.hasPrefix(".")
+    }
+
     private enum Item {
         case deletable(isDirectory: Bool)
         case restricted
@@ -180,22 +258,25 @@ enum RelatedFiles {
         var info = stat()
         guard lstat(path, &info) == 0 else { return .missing }
         guard FileManager.default.isDeletableFile(atPath: path) else { return .restricted }
-        return .deletable(isDirectory: info.st_mode & S_IFMT == S_IFDIR)
+        let isDirectory = info.st_mode & S_IFMT == S_IFDIR
+        if isDirectory, access(path, W_OK) != 0 { return .restricted }
+        return .deletable(isDirectory: isDirectory)
     }
 
     private static func children(of directory: String) -> [String] {
         (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? []
     }
 
-    private static func isInstalledElsewhere(bundleID: String, besides appPath: String) -> Bool {
+    private static func installedCopy(bundleID: String, besides appPath: String) -> String? {
         let own = (appPath as NSString).standardizingPath
-        return NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID).contains { url in
-            let path = url.standardizedFileURL.path
-            return path != own
-                && !path.hasPrefix(own + "/")
-                && !path.contains("/.Trash/")
-                && FileManager.default.fileExists(atPath: path)
-        }
+        return NSWorkspace.shared.urlsForApplications(withBundleIdentifier: bundleID)
+            .map(\.standardizedFileURL.path)
+            .first { path in
+                path != own
+                    && !path.hasPrefix(own + "/")
+                    && !path.contains("/.Trash/")
+                    && FileManager.default.fileExists(atPath: path)
+            }
     }
 
     private static func ownedIdentifiers(mainID: String, appPath: String) -> [String] {
@@ -206,7 +287,7 @@ enum RelatedFiles {
             let directory = "\(contents)/\(folder)"
             for child in children(of: directory) where child.hasSuffix(".app") || child.hasSuffix(".appex") || child.hasSuffix(".xpc") {
                 if let id = infoPlist(ofBundleAt: "\(directory)/\(child)")?["CFBundleIdentifier"] as? String,
-                   id.hasPrefix(mainID + "."), !ids.contains(id) {
+                   id.hasPrefix(mainID + "."), isPlainName(id), !ids.contains(id) {
                     ids.append(id)
                 }
             }
@@ -214,19 +295,25 @@ enum RelatedFiles {
         return ids
     }
 
-    private static func appGroups(ofAppAt appPath: String, ownedIDs: [String]) -> [(group: String, owned: Bool)] {
+    private static func signing(ofAppAt appPath: String) -> Signing {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(URL(fileURLWithPath: appPath) as CFURL, [], &code) == errSecSuccess,
-              let code else { return [] }
+              let code else { return Signing() }
         var info: CFDictionary?
         guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
-              let signing = info as? [String: Any],
-              let entitlements = signing[kSecCodeInfoEntitlementsDict as String] as? [String: Any],
-              let groups = entitlements["com.apple.security.application-groups"] as? [String]
-        else { return [] }
-        let team = signing[kSecCodeInfoTeamIdentifier as String] as? String
+              let signing = info as? [String: Any]
+        else { return Signing() }
+        let entitlements = signing[kSecCodeInfoEntitlementsDict as String] as? [String: Any]
+        return Signing(
+            groups: entitlements?["com.apple.security.application-groups"] as? [String] ?? [],
+            team: signing[kSecCodeInfoTeamIdentifier as String] as? String
+        )
+    }
+
+    private static func appGroups(of signing: Signing, ownedIDs: [String]) -> [(group: String, owned: Bool)] {
         let owned = Set(ownedIDs)
-        return groups.filter { !$0.contains("/") && !$0.hasPrefix(".") }.map { group in
+        let team = signing.team
+        return signing.groups.filter(isPlainName).map { group in
             if group.hasPrefix("group."), owned.contains(String(group.dropFirst(6))) { return (group, true) }
             if let team, group.hasPrefix(team + "."), owned.contains(String(group.dropFirst(team.count + 1))) { return (group, true) }
             return (group, false)

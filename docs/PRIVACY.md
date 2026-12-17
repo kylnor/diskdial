@@ -5,7 +5,7 @@ DiskDial is local-first software. No account, no analytics, no crash reporter, n
 ## What stays on your Mac
 
 - **Scans and explanations never read what is inside your files.** Local scans read filesystem metadata (`getattrlistbulk` and optional Spotlight last-used attributes). Remote SSH scans read `lstat` metadata only.
-- **Two features open files, on your Mac only.** Collecting an app reads the settings files (`Info.plist` and launch agent plists) that say which leftovers belong to it. Quick Look shows a preview of a file when you ask for one.
+- **Two features open files, on your Mac only.** Collecting or uninstalling an app reads the settings files (`Info.plist` and launch agent plists) that say which leftovers belong to it. Quick Look shows a preview of a file when you ask for one.
 - **The last scan is saved on your Mac.** File and folder names, sizes and locations are kept in `~/Library/Caches`, under DiskDial's own folder, so the next scan is faster. Delete that folder to clear it.
 - **No telemetry or update checks.** The upstream auto-updater and update feed were removed.
 - **Saved SSH connections store only display name, host alias, and root path** in standard macOS app preferences. Keys and authentication remain in your own SSH configuration and Keychain.
